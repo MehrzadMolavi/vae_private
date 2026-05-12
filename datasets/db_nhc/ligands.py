@@ -9,8 +9,9 @@ linkers = [
     ("Cc1ccccc1C", "o-phenylene"),
     ("c1cccc2cccc(c12)", "naphthyl"),
     ("Cc1ccc(cc1)C", "xylyl"),
-    ("C(C)(C)C", "tBu"),
-    ("C(C)(C)", "isopropyl"),
+    ("Cc1ccc(cc1)C", "xylyl"),
+    # ("C(C)(C)C", "tBu"),
+    ("CCC", "isopropyl"),
     # ("", "prolyl"),
     # ("", "F2-xylyl"),
 ]
@@ -18,12 +19,23 @@ linkers = [
 
 # list of wingtips connecting on the right hand-side atom as a tuple of (SMILES, human-readable name)
 wingtips = [
+    ("C(C)(C)", "isopropyl"),
     # C6H5-CH2-
     ("c1ccc(cc1)C", "benzyl"),
+    ("c1cc(C(=O)O)ccc1C", "NA"),
+    ("c1cc(C(=O)OCC)ccc1C", "NA"),
+    ("c1cc(C(=O)NCC(=O)OCC)ccc1C", "NA"),
+    ("c1(C)cc(C)cc(C)c1C", "NA"),
+    ("c1(F)cc(F)cc(F)c1C", "NA"),
+    ("c1cc(F)ccc1C", "NA"),
+    # ("c1cc([N-][N+]#N])ccc1C", "NA"), -N3 at the para position
     ("N(CC)CC", "benzyl+COOEt"),
     ("c1cc(ccc1)CC(=O)O", "benzyl+COOH"),
+    ("N1=CC=CC=C1C", "pyridine"),
+    ("C1=NC=CC=C1C", "pyridine"),
+    ("C1=CN=CC=C1C", "pyridine"),
     # ("N(CC)CC", "diethylamino"),
-    ("CCCCCCCCCCCCO", "dodecylOH"),
+    # ("CCCCCCCCCCCCO", "dodecylOH"),
     # ("c1cc(C)ccc1S(=O)(=O)", "p-tolylsulfonyl"),
     # ("", "p-ethybenzyl"),
     # ("", "p-azidobenzyl"),
@@ -45,20 +57,31 @@ wingtips = [
 
 # list of backbones as a tuple of (SMILES, human-readable name)
 backbones = [
+    ("N1CCN([C]1)", "dihydroimidazol-2-ylidene"),
     ("N1[C]N(c2ccccc12)", "benzimidazolylidene"),
     ("N1[C]N(c2cc(OCCOCCOCCOC)c(OCCOCCOCCOC)cc12)", "TEG9"),
     ("N1[C]N(c2cc3ccccc3cc12)", "annellated benzene"),
-    ("N1C(OC(=O)C(C)(C)C)CN([C]1)", "prolyl+COO-tBu"),
-    ("N1CCS(C1(c1ccccc1))", "prolyl(s)+phenyl"),
+    ("N1C(OC(=O)C(C)(C)C)=CN([C]1)", "prolyl+COO-tBu"),
+    ("N1C=CN([C]1)", "Chart1-B"),
+    ("N1C=NN([C]1)", "Chart1-C"),
+    ("N1NNC([C]1)", "Chart1-E"),
+    ("N1CNC([C]1)", "Chart1-F"),
+    ("N1C(C)(C)CC([C]1)", "CAAC-Cy"),
+    ("N1C(c2ccccc2)OC([C]1)", "aoxy-NiPr"),
+    # ("N1CCS(C1(c1ccccc1))", "prolyl(s)+phenyl"),
     ("N1c2ccccc2CN([C]1)", "benzimidazolylidene"),
     ("N1C(=O)C(c2ccccc2)N([C]1)", "benzimidazolylidene+CO"),
     ("N1C(=O)C(C)(C)C(=O)N([C]1)", "benzimidazolylidene+2methyl"),
+    ("N1C(=O)NC(=O)N([C]1)", "DAC7"),
     ("N1C(=O)C(=O)N([C]1)", "benzimidazolylidene+2carbonyl"),
+    ("N1C(=O)CN([C]1)", "SIMes"),
     ("N1CCCCCN([C]1)", "8prolyl"),
     ("N1CCCN([C]1)", "6prolyl"),
     ("N1C(OC)CN([C]1)", "prolyl+OCH3"),
-    ("[CH0]s1NC(OC(=O)C(C)(C)C)CN1", "prolyl+COO-tBu"),
+    # ("[CH0]s1NC(OC(=O)C(C)(C)C)CN1", "prolyl+COO-tBu"),
     # ("N1C(OP(=O)(c2ccccc2)c2ccccc2)CN([C]1)", "prolyl+diphenylphosphineoxide"),
     ("N1C(=O)C(C)C(O)N([C]1)", "prolylhydroxy"),
-    ("N1CCN([C]1)", "dihydroimidazol-2-ylidene")
+    ("N1C(=O)C(C)=C(O)N([C]1)", "DAC4"),
+    ("N1C(=O)C(C)=C(OC)N([C]1)", "DAC5"),
+
 ]
