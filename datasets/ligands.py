@@ -9,7 +9,9 @@ linkers = [
     ("Cc1ccccc1C", "o-phenylene"),
     ("c1cccc2cccc(c12)", "naphthyl"),
     ("Cc1ccc(cc1)C", "xylyl"),
-    ("N1CCN([C]1)", "prolyl"),
+    ("C(C)(C)C", "tBu"),
+    ("C(C)(C)", "isopropyl"),
+    # ("", "prolyl"),
     # ("", "F2-xylyl"),
 ]
 
@@ -46,8 +48,6 @@ backbones = [
     ("N1[C]N(c2ccccc12)", "benzimidazolylidene"),
     ("N1[C]N(c2cc(OCCOCCOCCOC)c(OCCOCCOCCOC)cc12)", "TEG9"),
     ("N1[C]N(c2cc3ccccc3cc12)", "annellated benzene"),
-    ("C(C)(C)C", "tBu"),
-    ("C(C)(C)", "isopropyl"),
     ("N1C(OC(=O)C(C)(C)C)CN([C]1)", "prolyl+COO-tBu"),
     ("N1CCS(C1(c1ccccc1))", "prolyl(s)+phenyl"),
     ("N1c2ccccc2CN([C]1)", "benzimidazolylidene"),
@@ -58,6 +58,7 @@ backbones = [
     ("N1CCCN([C]1)", "6prolyl"),
     ("N1C(OC)CN([C]1)", "prolyl+OCH3"),
     ("[CH0]s1NC(OC(=O)C(C)(C)C)CN1", "prolyl+COO-tBu"),
-    ("N1C(OP(=O)(c2ccccc2)c2ccccc2)CN([C]1)", "prolyl+diphenylphosphineoxide"),
+    # ("N1C(OP(=O)(c2ccccc2)c2ccccc2)CN([C]1)", "prolyl+diphenylphosphineoxide"),
     ("N1C(=O)C(C)C(O)N([C]1)", "prolylhydroxy"),
+    ("N1CCN([C]1)", "dihydroimidazol-2-ylidene")
 ]
