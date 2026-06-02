@@ -14,16 +14,13 @@ wingtips = [
     ("c1(C)cc(C)cc(C)c1C", "NA4"),
     ("c1(F)cc(F)cc(F)c1C", "NA5"),
     ("c1cc(F)ccc1C", "NA6"),
- 
     ("c1(C)cc(N(CC)CC)cc(C)c1", "benzyl+COOEt"),
     ("c1cc(ccc1)CC(=O)O", "benzyl+COOH"),
     ("N1=CC=CC=C1C", "pyridine1"),
     ("C1=NC=CC=C1C", "pyridine2"),
     ("C1=CN=CC=C1C", "pyridine3"),
     ("c1cc2cc(ccc2cc1)C", "2benzyl"),
-    ("c1(N=[N+]=[N-])ccc(cc1)C", "N3-benzyl")
-
-    
+    ("c1(N=[N+]=[N-])ccc(cc1)C", "N3-benzyl"),
     # ("Cc(c1)c2ccc3cccc4ccc(c1)c2c34", "4benzyl")
     # ("N(CC)CC", "diethylamino"),
     # ("CCCCCCCCCCCCO", "dodecylOH"),
@@ -82,10 +79,9 @@ linkers = [
     ("Cc1ccccc1C", "o-phenylene"),
     ("c1cccc2cccc(c12)", "naphthyl"),
     ("Cc1ccc(cc1)C", "xylyl"),
-    ("Cc1ccc(cc1)C", "xylyl"),
-    # ("C(C)(C)C", "tBu"),
     ("CCC", "isopropyl"),
-    ("c(c1)cccc1", "m-benzyl")
+    ("c(c1)cccc1", "m-benzyl"),
+    # ("C(C)(C)C", "tBu"),
     # ("", "prolyl"),
     # ("", "F2-xylyl"),
 ]
