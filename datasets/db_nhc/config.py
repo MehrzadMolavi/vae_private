@@ -1,0 +1,46 @@
+import torch
+
+# Paths
+FRAGMENT_SDF_DIR = "./practice/fragment_sdf"
+XYZ_DIR = "./practice/xyz"
+MODEL_SAVE_PATH = "./practice/nhc_vae_model.pt"
+
+# VAE hyperparameters
+LATENT_DIM = 25
+LAYER_1D = 256
+LAYER_2D = 128
+LAYER_3D = 64
+GRU_STACK = 1
+GRU_NEURONS = 128
+BATCH_SIZE = 256   # increase to 512 if GPU has >16 GB VRAM
+NUM_EPOCHS = 1000
+LR_ENC = 1e-3
+LR_DEC = 1e-3
+KLD_ALPHA = 1.0
+
+# Bayesian Optimization settings
+N_BO_ITER = 5
+XI = 0.01  # exploration-exploitation balance
+
+# Run identifier built from the key hyperparameters.
+# Used for TensorBoard log dirs and saved figure filenames so that
+# different runs never overwrite each other.
+RUN_NAME = (
+    f"ld{LATENT_DIM}_ep{NUM_EPOCHS}_bs{BATCH_SIZE}"
+    f"_kld{KLD_ALPHA}_lr{LR_ENC}"
+)
+
+# TensorBoard log directory (view with: tensorboard --logdir runs)
+TENSORBOARD_LOG_DIR = f"./runs/{RUN_NAME}"
+
+# Saved figure paths (config-named so runs are self-documenting)
+TSNE_SAVE_PATH = f"tsne_{RUN_NAME}.png"
+PCA_SAVE_PATH = f"pca_{RUN_NAME}.png"
+TRAIN_CURVE_SAVE_PATH = f"training_curve_{RUN_NAME}.png"
+
+# Device
+DEVICE = (
+    torch.device("cuda") if torch.cuda.is_available()
+    else torch.device("mps") if torch.backends.mps.is_available()
+    else torch.device("cpu")
+)
