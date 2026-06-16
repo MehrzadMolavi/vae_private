@@ -1,4 +1,26 @@
+import os
+import random
+import numpy as np
 import torch
+
+# Reproducibility
+SEED = 42
+
+
+def set_seed(seed: int = SEED) -> None:
+    """Seed Python, NumPy, and PyTorch (CPU + CUDA).
+
+    Call once at the top of the notebook/script. Does NOT enable strict
+    CUDA determinism (`cudnn.deterministic=True`) — that costs ~10-30%
+    perf for bitwise-identical results, which we're not requiring.
+    """
+    os.environ["PYTHONHASHSEED"] = str(seed)
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+
 
 # Paths
 FRAGMENT_SDF_DIR = "./practice/fragment_sdf"

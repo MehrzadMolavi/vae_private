@@ -284,22 +284,47 @@ def build_padded_tensor(nhc_one_hot, device=None):
     return tensor, max_seq_len
 
 
-def train_val_split(data, split_ratio=0.5):
-    """Randomly shuffle and split into train / validation tensors."""
-    data = data[torch.randperm(data.size(0))]
+def train_val_split(data, split_ratio=0.5, seed=None):
+    """Randomly shuffle and split into train / validation tensors.
+
+    Pass ``seed`` for a reproducible split.
+    """
+    g = torch.Generator()
+    if seed is not None:
+        g.manual_seed(seed)
+    data = data[torch.randperm(data.size(0), generator=g)]
     split = max(1, int(len(data) * split_ratio))
     return data[:split], data[split:]
 
-# Split the train validation using laoder
-def train_val_split_loader(data, split_ratio=0.5, batch_size=256):
-    """Randomly shuffle and split into train / validation dataloaders."""
-    data = data[torch.randperm(data.size(0))]
+
+def train_val_split_loader(data, split_ratio=0.5, batch_size=256, seed=None):
+    """Split into train / validation DataLoaders.
+
+    When ``seed`` is given:
+      * the random permutation used for the split is seeded
+      * the train DataLoader's shuffle is seeded via a torch.Generator
+    so the same call always returns the same loaders.
+    """
+    g_split = torch.Generator()
+    if seed is not None:
+        g_split.manual_seed(seed)
+    data = data[torch.randperm(data.size(0), generator=g_split)]
     split = max(1, int(len(data) * split_ratio))
     train_data, val_data = data[:split], data[split:]
+
+    g_loader = torch.Generator()
+    if seed is not None:
+        g_loader.manual_seed(seed)
+
     train_loader = DataLoader(
-        TensorDataset(train_data), batch_size=batch_size, shuffle=True
+        TensorDataset(train_data),
+        batch_size=batch_size,
+        shuffle=True,
+        generator=g_loader,
     )
     val_loader = DataLoader(
-        TensorDataset(val_data), batch_size=batch_size, shuffle=False
+        TensorDataset(val_data),
+        batch_size=batch_size,
+        shuffle=False,
     )
     return train_loader, val_loader
