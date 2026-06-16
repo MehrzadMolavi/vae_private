@@ -2,21 +2,21 @@ import torch
 
 # Paths
 FRAGMENT_SDF_DIR = "./practice/fragment_sdf"
-XYZ_DIR = "./practice/xyz"
+XYZ_DIR = None
 MODEL_SAVE_PATH = "./practice/nhc_vae_model.pt"
 
 # VAE hyperparameters
-LATENT_DIM = 25
+LATENT_DIM = 20
 LAYER_1D = 256
 LAYER_2D = 128
 LAYER_3D = 64
 GRU_STACK = 1
 GRU_NEURONS = 128
 BATCH_SIZE = 256   # increase to 512 if GPU has >16 GB VRAM
-NUM_EPOCHS = 1000
+NUM_EPOCHS = 100
 LR_ENC = 1e-3
 LR_DEC = 1e-3
-KLD_ALPHA = 1.0
+KLD_ALPHA = 0.8
 
 # Bayesian Optimization settings
 N_BO_ITER = 5
@@ -34,9 +34,11 @@ RUN_NAME = (
 TENSORBOARD_LOG_DIR = f"./runs/{RUN_NAME}"
 
 # Saved figure paths (config-named so runs are self-documenting)
-TSNE_SAVE_PATH = f"tsne_{RUN_NAME}.png"
-PCA_SAVE_PATH = f"pca_{RUN_NAME}.png"
-TRAIN_CURVE_SAVE_PATH = f"training_curve_{RUN_NAME}.png"
+TSNE_SAVE_PATH = f"./practice/Images/tsne/tsne_{RUN_NAME}.png"
+PCA_SAVE_PATH = f"./practice/Images/pca/pca_{RUN_NAME}.png"
+TRAIN_CURVE_SAVE_PATH = (
+    f"./practice/Images/training_curve/training_curve_{RUN_NAME}.png"
+)
 
 # Device
 DEVICE = (

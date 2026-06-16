@@ -47,6 +47,14 @@ def build_vae(in_dim, vocab_size, device=DEVICE):
     return encoder, decoder
 
 
+def _unwrap(batch):
+    """DataLoader on a TensorDataset yields ``[tensor]``; unwrap to ``tensor``.
+    Pass-through if already a plain tensor."""
+    if isinstance(batch, (list, tuple)):
+        return batch[0]
+    return batch
+
+
 def _run_decoder(decoder, z, max_seq_len, batch_size, device):
     """Run the GRU decoder for all timesteps and return the output tensor."""
     z_in = z.unsqueeze(0)
@@ -95,12 +103,11 @@ def train(encoder, decoder, data_train, data_valid, max_seq_len, device=DEVICE,
         encoder.train()
         decoder.train()
 
-        data_train = data_train[torch.randperm(len(data_train))]
-        num_batches = max(1, len(data_train) // BATCH_SIZE)
         epoch_loss = 0.0
+        num_batches = 0
 
-        for b in range(num_batches):
-            batch = data_train[b * BATCH_SIZE : (b + 1) * BATCH_SIZE]
+        for batch in data_train:
+            batch = _unwrap(batch).to(device, non_blocking=True)
             if len(batch) == 0:
                 continue
 
@@ -122,9 +129,10 @@ def train(encoder, decoder, data_train, data_valid, max_seq_len, device=DEVICE,
             opt_enc.step()
             opt_dec.step()
             epoch_loss += loss.item()
+            num_batches += 1
 
         # --- record / log the average training loss for this epoch ---
-        avg_loss = epoch_loss / num_batches
+        avg_loss = epoch_loss / max(1, num_batches)
         history["epoch"].append(epoch)
         history["loss"].append(avg_loss)
         writer.add_scalar("Loss/train", avg_loss, epoch)
@@ -134,27 +142,43 @@ def train(encoder, decoder, data_train, data_valid, max_seq_len, device=DEVICE,
             encoder.eval()
             decoder.eval()
             with torch.no_grad():
-                # validation quality  (held-out set, not training set)
-                inp_flat = data_valid.flatten(start_dim=1)
-                z, mus, log_vars = encoder(inp_flat)
-                z_in = z.unsqueeze(0)
-                hidden = decoder.init_hidden(batch_size=len(data_valid))
-                out_valid = torch.zeros_like(data_valid, device=device)
-                for t in range(max_seq_len):
-                    out_t, hidden = decoder(z_in, hidden)
-                    out_valid[:, t, :] = out_t[0]
-                valid_quality = compute_recon_quality(data_valid, out_valid)
+                # validation quality (averaged over the whole val_loader)
+                valid_quality_sum = 0.0
+                valid_count = 0
+                for val_batch in data_valid:
+                    val_batch = _unwrap(val_batch).to(device, non_blocking=True)
+                    inp_flat = val_batch.flatten(start_dim=1)
+                    z, mus, log_vars = encoder(inp_flat)
+                    out_valid = _run_decoder(
+                        decoder,
+                        z,
+                        max_seq_len,
+                        batch_size=len(val_batch),
+                        device=device,
+                    )
+                    valid_quality_sum += compute_recon_quality(val_batch, out_valid)
+                    valid_count += 1
+                valid_quality = valid_quality_sum / max(1, valid_count)
 
-                # training quality (quick sanity check)
-                inp_flat_tr = data_train.flatten(start_dim=1)
-                z_tr, mus_tr, log_vars_tr = encoder(inp_flat_tr)
-                z_in_tr = z_tr.unsqueeze(0)
-                hidden_tr = decoder.init_hidden(batch_size=len(data_train))
-                out_train = torch.zeros_like(data_train, device=device)
-                for t in range(max_seq_len):
-                    out_t, hidden_tr = decoder(z_in_tr, hidden_tr)
-                    out_train[:, t, :] = out_t[0]
-                train_quality = compute_recon_quality(data_train, out_train)
+                # training quality — sample first 5 batches to keep this cheap
+                train_quality_sum = 0.0
+                train_count = 0
+                for tr_batch in data_train:
+                    tr_batch = _unwrap(tr_batch).to(device, non_blocking=True)
+                    inp_flat_tr = tr_batch.flatten(start_dim=1)
+                    z_tr, _, _ = encoder(inp_flat_tr)
+                    out_train = _run_decoder(
+                        decoder,
+                        z_tr,
+                        max_seq_len,
+                        batch_size=len(tr_batch),
+                        device=device,
+                    )
+                    train_quality_sum += compute_recon_quality(tr_batch, out_train)
+                    train_count += 1
+                    if train_count >= 5:
+                        break
+                train_quality = train_quality_sum / max(1, train_count)
 
             # record + log to TensorBoard
             history["report_epoch"].append(epoch)

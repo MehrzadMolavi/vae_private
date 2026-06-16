@@ -5,7 +5,7 @@ import torch
 import selfies as sf
 from rdkit import Chem
 from rdkit.Chem import AllChem, rdmolfiles
-
+from torch.utils.data import DataLoader, TensorDataset, dataloader
 import ligands
 from ligands import linkers, wingtips, backbones
 from modules import reverse_smiles
@@ -68,11 +68,13 @@ def _add(smi, name, smiles_list, names_list, seen, xyz_subdir):
     seen.add(smi)
     smiles_list.append(smi)
     names_list.append(name)
+
     if xyz_subdir is not None:
         xyz_path = os.path.join(xyz_subdir, f"{name}.xyz")
         ok = _embed_and_save_xyz(smi, xyz_path)
         if not ok:
             print(f"  [XYZ skip] embedding failed: {name}")
+    return smiles_list
 
 
 def generate_nhc_smiles(xyz_dir: str = None):
@@ -287,3 +289,17 @@ def train_val_split(data, split_ratio=0.5):
     data = data[torch.randperm(data.size(0))]
     split = max(1, int(len(data) * split_ratio))
     return data[:split], data[split:]
+
+# Split the train validation using laoder
+def train_val_split_loader(data, split_ratio=0.5, batch_size=256):
+    """Randomly shuffle and split into train / validation dataloaders."""
+    data = data[torch.randperm(data.size(0))]
+    split = max(1, int(len(data) * split_ratio))
+    train_data, val_data = data[:split], data[split:]
+    train_loader = DataLoader(
+        TensorDataset(train_data), batch_size=batch_size, shuffle=True
+    )
+    val_loader = DataLoader(
+        TensorDataset(val_data), batch_size=batch_size, shuffle=False
+    )
+    return train_loader, val_loader
