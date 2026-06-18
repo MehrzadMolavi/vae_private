@@ -1,4 +1,5 @@
 import os
+import re
 import numpy as np
 import matplotlib.pyplot as plt
 import matplotlib.patheffects as pe
@@ -111,14 +112,105 @@ def plot_pca_latent(latent_array, labels=None, title="NHC VAE — latent space (
     return latent_2d
 
 
-def plot_tsne_latent(latent_array, nhc_smiles, lambda_dict, title="VAE latent space (t-SNE)",save_path=None):
-    """t-SNE visualization with density contours and GP-predicted lambda_max colouring."""
+_SEGMENT_PREFIX = {"wingtip": "W", "backbone": "B", "linker": "L"}
+
+
+def _norm_fragment(name):
+    """Normalise a fragment name to the same short token used inside molecule names."""
+    return re.sub(r"[^a-zA-Z0-9]", "", name)[:10]
+
+
+def segment_fragments(name, segment):
+    """Return the list of fragment short-tokens of `segment` present in a molecule name.
+
+    `segment` is one of "wingtip", "backbone", "linker". Molecule names encode
+    fragments as an indexed token followed by its short name, e.g.
+    "...W0_isopropyl...B0_dihydroimi...L0_ophenylene...W1_benzyl". The index
+    tokens (W0, B0, L0) are matched and the following token is the fragment name.
+    """
+    prefix = _SEGMENT_PREFIX.get(segment)
+    if prefix is None or not name:
+        return []
+    tokens = name.split("_")
+    return [
+        tokens[i + 1]
+        for i, tok in enumerate(tokens[:-1])
+        if re.fullmatch(prefix + r"\d+", tok) and tokens[i + 1]
+    ]
+
+
+def segment_combination_label(name, segment):
+    """Sorted '+'-joined label of a molecule's fragments for a segment.
+
+    Multiple fragments are sorted and joined, e.g. "benzyl + isopropyl", so
+    symmetric and asymmetric ligands fall into distinct groups.
+    """
+    if _SEGMENT_PREFIX.get(segment) is None or not name:
+        return "unknown"
+    frags = segment_fragments(name, segment)
+    return " + ".join(sorted(frags)) if frags else "none"
+
+
+def matches_highlight(name, highlight_segments):
+    """True if `name` satisfies every non-empty segment constraint (AND across segments).
+
+    `highlight_segments` maps a segment ("wingtip"/"backbone"/"linker") to a list
+    of wanted fragment names. A segment matches only when the ligand has at least
+    one fragment of that segment AND *all* of its fragments are in the wanted list
+    (so an asymmetric benzyl+isopropyl ligand does NOT match wingtips=["benzyl"]).
+    Across segments the match is AND (every constrained segment must match).
+    """
+    for segment, wanted in highlight_segments.items():
+        if not wanted:
+            continue
+        wanted_norm = {_norm_fragment(w) for w in wanted}
+        frags = set(segment_fragments(name, segment))
+        if not frags or not frags <= wanted_norm:
+            return False
+    return True
+
+
+def highlight_group_label(name, highlight_segments):
+    """Label a matched molecule by its fragment combination across constrained segments."""
+    parts = [
+        segment_combination_label(name, segment)
+        for segment in ("wingtip", "backbone", "linker")
+        if highlight_segments.get(segment)
+    ]
+    return " | ".join(parts)
+
+
+def plot_tsne_latent(
+    latent_array,
+    nhc_smiles,
+    lambda_dict,
+    title="VAE latent space (t-SNE)",
+    save_path=None,
+    names=None,
+    color_by_segment=None,
+    highlight_segments=None,
+    show_known=True,
+):
+    """t-SNE visualization with density contours and GP-predicted lambda_max colouring.
+
+    Point colouring (in priority order):
+      * highlight_segments -- dict of {segment: [fragment names]}. Ligands that
+        satisfy every non-empty constraint are coloured per matched combination;
+        all others are greyed out.
+      * color_by_segment   -- colour every point by one segment's combination.
+      * otherwise          -- GP-predicted lambda_max colourbar.
+    """
     nhc_smiles_canonical = [canonical(s) for s in nhc_smiles]
     lambda_lookup = {canonical(smi): lmax for smi, lmax in lambda_dict.items()}
     has_lambda = [canonical(smi) in lambda_lookup for smi in nhc_smiles]
     lambda_vals = [lambda_lookup.get(canonical(smi), None) for smi in nhc_smiles]
 
-    perplexity = min(5, len(latent_array) - 1)
+    n_samples = len(latent_array)
+    if n_samples < 3:
+        print(f"t-SNE skipped: need at least 3 latent points, got {n_samples}.")
+        return None
+    # perplexity must satisfy 0 < perplexity < n_samples
+    perplexity = max(1.0, min(5.0, n_samples - 1))
     tsne = TSNE(n_components=2, perplexity=perplexity, random_state=42, init="pca")
     latent_tsne = tsne.fit_transform(latent_array)
 
@@ -145,35 +237,130 @@ def plot_tsne_latent(latent_array, nhc_smiles, lambda_dict, title="VAE latent sp
     ax.contourf(xx, yy, density, levels=10, cmap="Blues", alpha=0.35, zorder=0)
     ax.contour(xx, yy, density, levels=10, colors="steelblue", linewidths=0.5, alpha=0.6, zorder=1)
 
-    norm = Normalize(vmin=predicted_lambda_all.min(), vmax=predicted_lambda_all.max())
-    sc = ax.scatter(
-        latent_tsne[:, 0], latent_tsne[:, 1],
-        c=predicted_lambda_all, cmap="RdYlGn", norm=norm,
-        s=90, alpha=0.85, edgecolors="grey", linewidths=0.3, zorder=2,
-    )
-    cbar = plt.colorbar(sc, ax=ax, pad=0.02)
-    cbar.set_label("GP-predicted lambda_max (nm)", fontsize=10)
+    highlight_active = bool(highlight_segments) and any(highlight_segments.values())
 
-    hi_x = [latent_tsne[i, 0] for i in range(len(latent_tsne)) if has_lambda[i]]
-    hi_y = [latent_tsne[i, 1] for i in range(len(latent_tsne)) if has_lambda[i]]
-    hi_lv = [lambda_vals[i] for i in range(len(latent_tsne)) if has_lambda[i]]
-    ax.scatter(hi_x, hi_y, c="crimson", s=200, marker="*", zorder=4,
-               edgecolors="black", linewidths=0.8, label="known lambda_max")
-    for x, y, lv in zip(hi_x, hi_y, hi_lv):
-        txt = ax.annotate(
-            f"lambda_max = {lv} nm", xy=(x, y), xytext=(10, 10), textcoords="offset points",
-            fontsize=10, color="crimson", fontweight="bold",
-            bbox=dict(boxstyle="round,pad=0.25", fc="white", alpha=0.8, ec="crimson"),
+    def _name(i):
+        return names[i] if names is not None and i < len(names) else ""
+
+    if highlight_active and names is not None:
+        # Highlight only ligands matching the specified segments; grey out the rest.
+        matched = [
+            i
+            for i in range(len(latent_tsne))
+            if matches_highlight(_name(i), highlight_segments)
+        ]
+        matched_set = set(matched)
+        bg = [i for i in range(len(latent_tsne)) if i not in matched_set]
+        if bg:
+            ax.scatter(
+                latent_tsne[bg, 0],
+                latent_tsne[bg, 1],
+                color="lightgrey",
+                s=55,
+                alpha=0.5,
+                edgecolors="none",
+                zorder=2,
+                label="other",
+            )
+        group = {
+            i: highlight_group_label(_name(i), highlight_segments) for i in matched
+        }
+        unique_labels = sorted(set(group.values()))
+        cmap = plt.get_cmap("tab10" if len(unique_labels) <= 10 else "tab20")
+        color_map = {lab: cmap(i % cmap.N) for i, lab in enumerate(unique_labels)}
+        for lab in unique_labels:
+            idx = [i for i in matched if group[i] == lab]
+            ax.scatter(
+                latent_tsne[idx, 0],
+                latent_tsne[idx, 1],
+                color=color_map[lab],
+                s=120,
+                alpha=0.95,
+                edgecolors="black",
+                linewidths=0.5,
+                zorder=3,
+                label=lab,
+            )
+        print(
+            f"Highlight: {len(matched)} of {len(latent_tsne)} ligands matched the specified segments."
         )
-        txt.set_path_effects([pe.withStroke(linewidth=2, foreground="white")])
+    elif color_by_segment and names is not None:
+        # Categorical colouring: one colour per unique segment combination.
+        labels = [
+            segment_combination_label(_name(i), color_by_segment)
+            for i in range(len(latent_tsne))
+        ]
+        unique_labels = sorted(set(labels))
+        cmap = plt.get_cmap("tab10" if len(unique_labels) <= 10 else "tab20")
+        color_map = {lab: cmap(i % cmap.N) for i, lab in enumerate(unique_labels)}
+        for lab in unique_labels:
+            idx = [i for i, l in enumerate(labels) if l == lab]
+            ax.scatter(
+                latent_tsne[idx, 0],
+                latent_tsne[idx, 1],
+                color=color_map[lab],
+                s=90,
+                alpha=0.85,
+                edgecolors="grey",
+                linewidths=0.3,
+                zorder=2,
+                label=lab,
+            )
+    else:
+        norm = Normalize(
+            vmin=predicted_lambda_all.min(), vmax=predicted_lambda_all.max()
+        )
+        sc = ax.scatter(
+            latent_tsne[:, 0],
+            latent_tsne[:, 1],
+            c=predicted_lambda_all,
+            cmap="RdYlGn",
+            norm=norm,
+            s=90,
+            alpha=0.85,
+            edgecolors="grey",
+            linewidths=0.3,
+            zorder=2,
+        )
+        cbar = plt.colorbar(sc, ax=ax, pad=0.02)
+        cbar.set_label("GP-predicted lambda_max (nm)", fontsize=10)
+
+    if show_known:
+        hi_x = [latent_tsne[i, 0] for i in range(len(latent_tsne)) if has_lambda[i]]
+        hi_y = [latent_tsne[i, 1] for i in range(len(latent_tsne)) if has_lambda[i]]
+        hi_lv = [lambda_vals[i] for i in range(len(latent_tsne)) if has_lambda[i]]
+        ax.scatter(
+            hi_x,
+            hi_y,
+            c="crimson",
+            s=200,
+            marker="*",
+            zorder=4,
+            edgecolors="black",
+            linewidths=0.8,
+            label="known lambda_max",
+        )
+        for x, y, lv in zip(hi_x, hi_y, hi_lv):
+            txt = ax.annotate(
+                f"lambda_max = {lv} nm",
+                xy=(x, y),
+                xytext=(10, 10),
+                textcoords="offset points",
+                fontsize=10,
+                color="crimson",
+                fontweight="bold",
+                bbox=dict(
+                    boxstyle="round,pad=0.25", fc="white", alpha=0.8, ec="crimson"
+                ),
+            )
+            txt.set_path_effects([pe.withStroke(linewidth=2, foreground="white")])
 
     ax.set_xlabel("t-SNE dimension 1", fontsize=12)
     ax.set_ylabel("t-SNE dimension 2", fontsize=12)
     ax.set_title(title, fontsize=14)
-    ax.legend(loc="upper right", fontsize=9, framealpha=0.8)
     plt.tight_layout()
     if save_path:
-        plt.savefig(save_path=TSNE_SAVE_PATH, dpi=300, bbox_inches="tight")
+        plt.savefig(save_path, dpi=300, bbox_inches="tight")
     plt.show()
     return latent_tsne
 
