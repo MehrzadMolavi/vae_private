@@ -339,74 +339,73 @@ def generate_nhc_smiles(xyz_dir: str = None, cores=24):
     # -------------------------
     # 2. Bidentate
     # -------------------------
-    # results = Parallel(n_jobs=cores, backend="loky")(
-    #     delayed(_bidentate_worker)(j, wingtips, backbones, linkers, xyz_dir)
-    #     for j in range(len(wingtips))
-    # )
+    results = Parallel(n_jobs=cores, backend="loky")(
+        delayed(_bidentate_worker)(j, wingtips, backbones, linkers, xyz_dir)
+        for j in range(len(wingtips))
+    )
 
-    # for s, n in results:
-    #     all_smiles.extend(s)
-    #     all_names.extend(n)
+    for s, n in results:
+        all_smiles.extend(s)
+        all_names.extend(n)
 
     # -------------------------
     # 3. WW
     # -------------------------
-    # results = Parallel(n_jobs=cores, backend="loky")(
-    #     delayed(_ww_worker)(j, wingtips, xyz_dir)
-    #     for j in range(len(wingtips))
-    # )
+    results = Parallel(n_jobs=cores, backend="loky")(
+        delayed(_ww_worker)(j, wingtips, xyz_dir) for j in range(len(wingtips))
+    )
 
-    # for s, n in results:
-    #     all_smiles.extend(s)
-    #     all_names.extend(n)
+    for s, n in results:
+        all_smiles.extend(s)
+        all_names.extend(n)
 
     # -------------------------
     # 4. WLW
     # -------------------------
-    # results = Parallel(n_jobs=cores, backend="loky")(
-    #     delayed(_wlw_worker)(j, wingtips, linkers, xyz_dir)
-    #     for j in range(len(wingtips))
-    # )
+    results = Parallel(n_jobs=cores, backend="loky")(
+        delayed(_wlw_worker)(j, wingtips, linkers, xyz_dir)
+        for j in range(len(wingtips))
+    )
 
-    # for s, n in results:
-    #     all_smiles.extend(s)
-    #     all_names.extend(n)
+    for s, n in results:
+        all_smiles.extend(s)
+        all_names.extend(n)
 
     # -------------------------
     # 5. WBL
     # -------------------------
-    # results = Parallel(n_jobs=cores, backend="loky")(
-    #     delayed(_wbl_worker)(j, wingtips, backbones, linkers, xyz_dir)
-    #     for j in range(len(wingtips))
-    # )
+    results = Parallel(n_jobs=cores, backend="loky")(
+        delayed(_wbl_worker)(j, wingtips, backbones, linkers, xyz_dir)
+        for j in range(len(wingtips))
+    )
 
-    # for s, n in results:
-    #     all_smiles.extend(s)
-    #     all_names.extend(n)
+    for s, n in results:
+        all_smiles.extend(s)
+        all_names.extend(n)
 
     # -------------------------
     # 6. WBLB
     # -------------------------
-    # results = Parallel(n_jobs=cores, backend="loky")(
-    #     delayed(_wblb_worker)(j, wingtips, backbones, linkers, xyz_dir)
-    #     for j in range(len(wingtips))
-    # )
+    results = Parallel(n_jobs=cores, backend="loky")(
+        delayed(_wblb_worker)(j, wingtips, backbones, linkers, xyz_dir)
+        for j in range(len(wingtips))
+    )
 
-    # for s, n in results:
-    #     all_smiles.extend(s)
-    #     all_names.extend(n)
+    for s, n in results:
+        all_smiles.extend(s)
+        all_names.extend(n)
 
     # -------------------------
     # 7. BLB
     # -------------------------
-    # results = Parallel(n_jobs=cores, backend="loky")(
-    #     delayed(_blb_worker)(k1, backbones, linkers, xyz_dir)
-    #     for k1 in range(len(backbones))
-    # )
+    results = Parallel(n_jobs=cores, backend="loky")(
+        delayed(_blb_worker)(k1, backbones, linkers, xyz_dir)
+        for k1 in range(len(backbones))
+    )
 
-    # for s, n in results:
-    #     all_smiles.extend(s)
-    #     all_names.extend(n)
+    for s, n in results:
+        all_smiles.extend(s)
+        all_names.extend(n)
 
     print(f"Generated {len(all_smiles)} molecules (joblib parallel).")
     return all_smiles, all_names
@@ -471,9 +470,14 @@ def build_padded_tensor(nhc_one_hot, device=None):
 
     return tensor, max_seq_len
 
-def train_val_split(data, split_ratio=0.5):
+def train_val_split(data, split_ratio=0.8, seed=None):
     torch.cuda.empty_cache()
-    perm = torch.randperm(data.size(0))
+    if seed is not None:
+        # Independent generator so the split is identical regardless of global RNG state.
+        generator = torch.Generator().manual_seed(seed)
+        perm = torch.randperm(data.size(0), generator=generator)
+    else:
+        perm = torch.randperm(data.size(0))
 
     split = max(1, int(data.size(0) * split_ratio))
     return data[perm[:split]], data[perm[split:]]
