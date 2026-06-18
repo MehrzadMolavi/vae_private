@@ -1,3 +1,5 @@
+from joblib import Parallel, delayed
+from torch.utils.data import Dataset, Subset
 import os
 import re
 import numpy as np
@@ -5,7 +7,7 @@ import torch
 import selfies as sf
 from rdkit import Chem
 from rdkit.Chem import AllChem, rdmolfiles
-from torch.utils.data import DataLoader, TensorDataset, dataloader
+
 import ligands
 from ligands import linkers, wingtips, backbones
 from modules import reverse_smiles
@@ -34,7 +36,7 @@ def _short(name: str, maxlen: int = 10) -> str:
     return re.sub(r"[^a-zA-Z0-9]", "", name)[:maxlen]
 
 
-def _embed_and_save_xyz(smi: str, xyz_path: str) -> bool:
+def _embed_and_save_xyz(name: str, smi: str, xyz_path: str) -> bool:
     """
     Generate 3-D coordinates with ETKDGv3 + UFF and save as an XYZ file.
     Returns True on success, False if the molecule could not be embedded.
@@ -68,42 +70,15 @@ def _add(smi, name, smiles_list, names_list, seen, xyz_subdir):
     seen.add(smi)
     smiles_list.append(smi)
     names_list.append(name)
-
     if xyz_subdir is not None:
         xyz_path = os.path.join(xyz_subdir, f"{name}.xyz")
         ok = _embed_and_save_xyz(smi, xyz_path)
         if not ok:
             print(f"  [XYZ skip] embedding failed: {name}")
-    return smiles_list
 
-
-def generate_nhc_smiles(xyz_dir: str = None):
-    """
-    Combinatorially generate NHC SMILES for all fragment combinations.
-
-    Fragment types:
-    W  = wingtip
-    B  = backbone
-    L  = linker
-
-    Molecule categories:
-    1. monodentate  : W1 + B + W2
-    2. bidentate    : W1 + B1 + L + B2 + W2
-    4. comb_WLW     : W1 + L + W2
-    5. comb_WBL     : W + B + L
-    6. comb_WBLB    : W + B1 + L + B2
-    7. comb_BLB     : B1 + L + B2
-
-    Parameters:
-    xyz_dir : str or None
-        Root directory for XYZ files.  Each category gets its own subdirectory.
-        Pass None to skip 3-D embedding entirely.
-
-    Returns:
-    nhc_smiles : list[str]
-    nhc_names  : list[str]
-    """
-    all_smiles, all_names = [], []
+def _monodentate_worker(j, wingtips, backbones, xyz_dir):
+    local_smiles = []
+    local_names = []
     seen = set()
 
     def subdir(category):
@@ -113,218 +88,413 @@ def generate_nhc_smiles(xyz_dir: str = None):
         os.makedirs(path, exist_ok=True)
         return path
 
-    # ------------------------------------------------------------------
-    # 1. Monodentate: W1 + B + W2
-    #    Symmetric  : j == l  (same wingtip on both sides)
-    #    Asymmetric : j != l
-    # ------------------------------------------------------------------
     sd = subdir("monodentate")
-    for j, wt1 in enumerate(wingtips):
-        for k, bb in enumerate(backbones):
-            for l, wt2 in enumerate(wingtips):
-                smi = wt1[0] + bb[0] + reverse_smiles(wt2[0])
-                tag = "sym" if j == l else "asym"
-                name = (
-                    f"mono_{tag}"
-                    f"_W{j}_{_short(wt1[1])}"
-                    f"_B{k}_{_short(bb[1])}"
-                    f"_W{l}_{_short(wt2[1])}"
-                )
-                _add(smi, name, all_smiles, all_names, seen, sd)
 
-    # ------------------------------------------------------------------
-    # 2. Bidentate: W1 + B1 + L + B2 + W2
-    #    All (W1, B1, L, B2, W2) combinations — covers symmetric and
-    #    asymmetric wingtips and backbones simultaneously.
-    # ------------------------------------------------------------------
-    sd = subdir("bidentate")
-    for j, wt1 in enumerate(wingtips):
-        for k1, bb1 in enumerate(backbones):
-            for i, lk in enumerate(linkers):
-                for k2, bb2 in enumerate(backbones):
-                    for l, wt2 in enumerate(wingtips):
-                        smi = (
-                            wt1[0]
-                            + bb1[0]
-                            + lk[0]
-                            + bb2[0]
-                            + reverse_smiles(wt2[0])
-                        )
-                        w_tag = "sym" if j == l else "asym"
-                        b_tag = "sym" if k1 == k2 else "asym"
-                        name = (
-                            f"bi_W{w_tag}_B{b_tag}"
-                            f"_W{j}_{_short(wt1[1])}"
-                            f"_B{k1}_{_short(bb1[1])}"
-                            f"_L{i}_{_short(lk[1])}"
-                            f"_B{k2}_{_short(bb2[1])}"
-                            f"_W{l}_{_short(wt2[1])}"
-                        )
-                        _add(smi, name, all_smiles, all_names, seen, sd)
+    wt1 = wingtips[j]
 
-    # ------------------------------------------------------------------
-    # 3. Combination: W1 + W2
-    # ------------------------------------------------------------------
-    sd = subdir("comb_WW")
-    for j, wt1 in enumerate(wingtips):
+    for k, bb in enumerate(backbones):
         for l, wt2 in enumerate(wingtips):
-            smi = wt1[0] + reverse_smiles(wt2[0])
+
+            smi = wt1[0] + bb[0] + reverse_smiles(wt2[0])
+            tag = "sym" if j == l else "asym"
+
             name = (
-                f"WW"
+                f"mono_{tag}"
                 f"_W{j}_{_short(wt1[1])}"
+                f"_B{k}_{_short(bb[1])}"
                 f"_W{l}_{_short(wt2[1])}"
             )
-            _add(smi, name, all_smiles, all_names, seen, sd)
+            ##_embed_and_save_xyz(name, smi, os.path.join(sd, f"{name}.xyz"))
+ #           print(f'xyz generated for {name}')
+            if smi in seen:
+                continue
+            seen.add(smi)
 
-    # ------------------------------------------------------------------
-    # 4. Combination: W1 + L + W2
-    # ------------------------------------------------------------------
-    sd = subdir("comb_WLW")
-    for j, wt1 in enumerate(wingtips):
-        for i, lk in enumerate(linkers):
-            for l, wt2 in enumerate(wingtips):
-                smi = wt1[0] + lk[0] + reverse_smiles(wt2[0])
-                name = (
-                    f"WLW"
-                    f"_W{j}_{_short(wt1[1])}"
-                    f"_L{i}_{_short(lk[1])}"
-                    f"_W{l}_{_short(wt2[1])}"
-                )
-                _add(smi, name, all_smiles, all_names, seen, sd)
+            local_smiles.append(smi)
+            local_names.append(name)
 
-    # ------------------------------------------------------------------
-    # 5. Combination: W + B + L
-    # ------------------------------------------------------------------
-    sd = subdir("comb_WBL")
-    for j, wt in enumerate(wingtips):
-        for k, bb in enumerate(backbones):
-            for i, lk in enumerate(linkers):
-                smi = wt[0] + bb[0] + lk[0]
-                name = (
-                    f"WBL"
-                    f"_W{j}_{_short(wt[1])}"
-                    f"_B{k}_{_short(bb[1])}"
-                    f"_L{i}_{_short(lk[1])}"
-                )
-                _add(smi, name, all_smiles, all_names, seen, sd)
+    return local_smiles, local_names
 
-    # ------------------------------------------------------------------
-    # 6. Combination: W + B1 + L + B2
-    # ------------------------------------------------------------------
-    sd = subdir("comb_WBLB")
-    for j, wt in enumerate(wingtips):
-        for k1, bb1 in enumerate(backbones):
-            for i, lk in enumerate(linkers):
-                for k2, bb2 in enumerate(backbones):
-                    smi = wt[0] + bb1[0] + lk[0] + bb2[0]
-                    name = (
-                        f"WBLB"
-                        f"_W{j}_{_short(wt[1])}"
-                        f"_B{k1}_{_short(bb1[1])}"
-                        f"_L{i}_{_short(lk[1])}"
-                        f"_B{k2}_{_short(bb2[1])}"
-                    )
-                    _add(smi, name, all_smiles, all_names, seen, sd)
+def _bidentate_worker(j, wingtips, backbones, linkers, xyz_dir):
+    local_smiles = []
+    local_names = []
 
-    # ------------------------------------------------------------------
-    # 7. Combination: B1 + L + B2
-    # ------------------------------------------------------------------
-    sd = subdir("comb_BLB")
+    def subdir(category):
+        if xyz_dir is None:
+            return None
+        path = os.path.join(xyz_dir, category)
+        os.makedirs(path, exist_ok=True)
+        return path
+
+    sd = subdir("bidentate")
+
+    wt1 = wingtips[j]
+
     for k1, bb1 in enumerate(backbones):
         for i, lk in enumerate(linkers):
             for k2, bb2 in enumerate(backbones):
-                smi = bb1[0] + lk[0] + bb2[0]
+                for l, wt2 in enumerate(wingtips):
+
+                    smi = (
+                        wt1[0]
+                        + bb1[0]
+                        + lk[0]
+                        + bb2[0]
+                        + reverse_smiles(wt2[0])
+                    )
+
+                    w_tag = "sym" if j == l else "asym"
+                    b_tag = "sym" if k1 == k2 else "asym"
+
+                    name = (
+                        f"bi_W{w_tag}_B{b_tag}"
+                        f"_W{j}_{_short(wt1[1])}"
+                        f"_B{k1}_{_short(bb1[1])}"
+                        f"_L{i}_{_short(lk[1])}"
+                        f"_B{k2}_{_short(bb2[1])}"
+                        f"_W{l}_{_short(wt2[1])}"
+                    )
+                    ##_embed_and_save_xyz(name, smi, os.path.join(sd, f"{name}.xyz"))
+                    local_smiles.append(smi)
+                    local_names.append(name)
+
+    return local_smiles, local_names
+
+def _ww_worker(j, wingtips, xyz_dir):
+    local_smiles = []
+    local_names = []
+
+    def subdir(category):
+        if xyz_dir is None:
+            return None
+        path = os.path.join(xyz_dir, category)
+        os.makedirs(path, exist_ok=True)
+        return path
+
+    sd = subdir("comb_WW")
+
+    wt1 = wingtips[j]
+
+    for l, wt2 in enumerate(wingtips):
+
+        smi = wt1[0] + reverse_smiles(wt2[0])
+
+        name = (
+            f"WW"
+            f"_W{j}_{_short(wt1[1])}"
+            f"_W{l}_{_short(wt2[1])}"
+        )
+        ##_embed_and_save_xyz(name, smi, os.path.join(sd, f"{name}.xyz"))
+        local_smiles.append(smi)
+        local_names.append(name)
+
+    return local_smiles, local_names
+
+def _wlw_worker(j, wingtips, linkers, xyz_dir):
+    local_smiles = []
+    local_names = []
+
+    def subdir(category):
+        if xyz_dir is None:
+            return None
+        path = os.path.join(xyz_dir, category)
+        os.makedirs(path, exist_ok=True)
+        return path
+
+    sd = subdir("comb_WLW")
+
+    wt1 = wingtips[j]
+
+    for i, lk in enumerate(linkers):
+        for l, wt2 in enumerate(wingtips):
+
+            smi = wt1[0] + lk[0] + reverse_smiles(wt2[0])
+
+            name = (
+                f"WLW"
+                f"_W{j}_{_short(wt1[1])}"
+                f"_L{i}_{_short(lk[1])}"
+                f"_W{l}_{_short(wt2[1])}"
+            )
+            ##_embed_and_save_xyz(name, smi, os.path.join(sd, f"{name}.xyz"))
+            local_smiles.append(smi)
+            local_names.append(name)
+
+    return local_smiles, local_names
+
+def _wbl_worker(j, wingtips, backbones, linkers, xyz_dir):
+    local_smiles = []
+    local_names = []
+
+    def subdir(category):
+        if xyz_dir is None:
+            return None
+        path = os.path.join(xyz_dir, category)
+        os.makedirs(path, exist_ok=True)
+        return path
+
+    sd = subdir("comb_WBL")
+
+    wt = wingtips[j]
+
+    for k, bb in enumerate(backbones):
+        for i, lk in enumerate(linkers):
+
+            smi = wt[0] + bb[0] + lk[0]
+
+            name = (
+                f"WBL"
+                f"_W{j}_{_short(wt[1])}"
+                f"_B{k}_{_short(bb[1])}"
+                f"_L{i}_{_short(lk[1])}"
+            )
+            ##_embed_and_save_xyz(name, smi, os.path.join(sd, f"{name}.xyz"))
+            local_smiles.append(smi)
+            local_names.append(name)
+
+    return local_smiles, local_names
+
+def _wblb_worker(j, wingtips, backbones, linkers, xyz_dir):
+    local_smiles = []
+    local_names = []
+
+    def subdir(category):
+        if xyz_dir is None:
+            return None
+        path = os.path.join(xyz_dir, category)
+        os.makedirs(path, exist_ok=True)
+        return path
+
+    sd = subdir("comb_WBLB")
+
+    wt = wingtips[j]
+
+    for k1, bb1 in enumerate(backbones):
+        for i, lk in enumerate(linkers):
+            for k2, bb2 in enumerate(backbones):
+
+                smi = wt[0] + bb1[0] + lk[0] + bb2[0]
+
                 name = (
-                    f"BLB"
+                    f"WBLB"
+                    f"_W{j}_{_short(wt[1])}"
                     f"_B{k1}_{_short(bb1[1])}"
                     f"_L{i}_{_short(lk[1])}"
                     f"_B{k2}_{_short(bb2[1])}"
                 )
-                _add(smi, name, all_smiles, all_names, seen, sd)
+                ##_embed_and_save_xyz(name, smi, os.path.join(sd, f"{name}.xyz"))
+                local_smiles.append(smi)
+                local_names.append(name)
 
-    print(f"Generated {len(all_smiles)} unique valid molecules across all categories.")
+    return local_smiles, local_names
+
+def _blb_worker(k1, backbones, linkers, xyz_dir):
+    local_smiles = []
+    local_names = []
+
+    def subdir(category):
+        if xyz_dir is None:
+            return None
+        path = os.path.join(xyz_dir, category)
+        os.makedirs(path, exist_ok=True)
+        return path
+
+    sd = subdir("comb_BLB")
+
+    bb1 = backbones[k1]
+
+    for i, lk in enumerate(linkers):
+        for k2, bb2 in enumerate(backbones):
+
+            smi = bb1[0] + lk[0] + bb2[0]
+
+            name = (
+                f"BLB"
+                f"_B{k1}_{_short(bb1[1])}"
+                f"_L{i}_{_short(lk[1])}"
+                f"_B{k2}_{_short(bb2[1])}"
+            )
+            ##_embed_and_save_xyz(name, smi, os.path.join(sd, f"{name}.xyz"))
+            local_smiles.append(smi)
+            local_names.append(name)
+
+    return local_smiles, local_names
+
+def generate_nhc_smiles(xyz_dir: str = None, cores=24):
+
+    all_smiles, all_names = [], []
+
+    # -------------------------
+    # 1. Monodentate
+    # -------------------------
+    results = Parallel(n_jobs=cores, backend="loky")(
+        delayed(_monodentate_worker)(j, wingtips, backbones, xyz_dir)
+        for j in range(len(wingtips))
+    )
+
+    for s, n in results:
+        all_smiles.extend(s)
+        all_names.extend(n)
+
+    # -------------------------
+    # 2. Bidentate
+    # -------------------------
+    # results = Parallel(n_jobs=cores, backend="loky")(
+    #     delayed(_bidentate_worker)(j, wingtips, backbones, linkers, xyz_dir)
+    #     for j in range(len(wingtips))
+    # )
+
+    # for s, n in results:
+    #     all_smiles.extend(s)
+    #     all_names.extend(n)
+
+    # -------------------------
+    # 3. WW
+    # -------------------------
+    # results = Parallel(n_jobs=cores, backend="loky")(
+    #     delayed(_ww_worker)(j, wingtips, xyz_dir)
+    #     for j in range(len(wingtips))
+    # )
+
+    # for s, n in results:
+    #     all_smiles.extend(s)
+    #     all_names.extend(n)
+
+    # -------------------------
+    # 4. WLW
+    # -------------------------
+    # results = Parallel(n_jobs=cores, backend="loky")(
+    #     delayed(_wlw_worker)(j, wingtips, linkers, xyz_dir)
+    #     for j in range(len(wingtips))
+    # )
+
+    # for s, n in results:
+    #     all_smiles.extend(s)
+    #     all_names.extend(n)
+
+    # -------------------------
+    # 5. WBL
+    # -------------------------
+    # results = Parallel(n_jobs=cores, backend="loky")(
+    #     delayed(_wbl_worker)(j, wingtips, backbones, linkers, xyz_dir)
+    #     for j in range(len(wingtips))
+    # )
+
+    # for s, n in results:
+    #     all_smiles.extend(s)
+    #     all_names.extend(n)
+
+    # -------------------------
+    # 6. WBLB
+    # -------------------------
+    # results = Parallel(n_jobs=cores, backend="loky")(
+    #     delayed(_wblb_worker)(j, wingtips, backbones, linkers, xyz_dir)
+    #     for j in range(len(wingtips))
+    # )
+
+    # for s, n in results:
+    #     all_smiles.extend(s)
+    #     all_names.extend(n)
+
+    # -------------------------
+    # 7. BLB
+    # -------------------------
+    # results = Parallel(n_jobs=cores, backend="loky")(
+    #     delayed(_blb_worker)(k1, backbones, linkers, xyz_dir)
+    #     for k1 in range(len(backbones))
+    # )
+
+    # for s, n in results:
+    #     all_smiles.extend(s)
+    #     all_names.extend(n)
+
+    print(f"Generated {len(all_smiles)} molecules (joblib parallel).")
     return all_smiles, all_names
 
+import selfies as sf
 
-def smiles_to_selfies_list(smiles_list):
-    """Convert a list of SMILES to SELFIES, dropping entries that fail encoding."""
-    valid_smiles, selfies_list = [], []
-    for smi in smiles_list:
+def _smiles_chunk_to_selfies(chunk):
+    valid_smiles = []
+    selfies_out = []
+
+    for smi in chunk:
         try:
-            selfie = sf.encoder(smi, strict=True)
-            selfies_list.append(selfie)
+            selfies_out.append(sf.encoder(smi, strict=True))
             valid_smiles.append(smi)
-        except Exception as e:
-            print(f"Skipping: {smi[:50]}... ({e})")
+        except Exception:
+            # avoid printing inside workers (slow + messy)
+            pass
+
+    return valid_smiles, selfies_out
+
+def smiles_to_selfies_list(smiles_list, cores=24):
+    if not smiles_list:
+        return [], []
+
+    def _chunk_list(lst, n_chunks):
+        k = max(1, len(lst) // n_chunks)
+        return [lst[i:i + k] for i in range(0, len(lst), k)]
+
+    chunks = _chunk_list(smiles_list, cores)
+
+    results = Parallel(n_jobs=cores, backend="loky")(
+        delayed(_smiles_chunk_to_selfies)(chunk)
+        for chunk in chunks
+    )
+
+    valid_smiles = []
+    selfies_list = []
+
+    for vsmiles, selfies in results:
+        valid_smiles.extend(vsmiles)
+        selfies_list.extend(selfies)
+
     return valid_smiles, selfies_list
 
-
 def build_padded_tensor(nhc_one_hot, device=None):
-    """
-    Pad per-molecule one-hot matrices and stack into a float tensor.
 
-    Parameters
-    ----------
-    nhc_one_hot : list of (vocab_size, seq_len_i) int arrays
+    max_seq_len = max(mat.shape[1] for mat in nhc_one_hot)
 
-    Returns
-    -------
-    tensor      : (N, max_seq_len, vocab_size) float tensor
-    max_seq_len : int
-    """
-    max_seq_len = max(m.shape[1] for m in nhc_one_hot)
-    padded = []
-    for mat in nhc_one_hot:
-        pad_width = max_seq_len - mat.shape[1]
-        mat_padded = np.pad(mat, ((0, 0), (0, pad_width)), mode="constant")
-        padded.append(mat_padded.T)  # (max_seq_len, vocab_size)
-    tensor = torch.tensor(np.array(padded), dtype=torch.float)
+    padded = np.zeros(
+        (len(nhc_one_hot), max_seq_len, nhc_one_hot[0].shape[0]),
+        dtype=np.float32
+    )
+
+    for i, mat in enumerate(nhc_one_hot):
+        seq_len = mat.shape[1]
+        padded[i, :seq_len, :] = mat.T
+
+    tensor = torch.from_numpy(padded)
+
     if device is not None:
         tensor = tensor.to(device)
+
     return tensor, max_seq_len
 
+def train_val_split(data, split_ratio=0.5):
+    torch.cuda.empty_cache()
+    perm = torch.randperm(data.size(0))
 
-def train_val_split(data, split_ratio=0.5, seed=None):
-    """Randomly shuffle and split into train / validation tensors.
+    split = max(1, int(data.size(0) * split_ratio))
+    return data[perm[:split]], data[perm[split:]]
 
-    Pass ``seed`` for a reproducible split.
-    """
-    g = torch.Generator()
-    if seed is not None:
-        g.manual_seed(seed)
-    data = data[torch.randperm(data.size(0), generator=g)]
-    split = max(1, int(len(data) * split_ratio))
-    return data[:split], data[split:]
+class NHCDataset(Dataset):
+    def __init__(self, one_hot_list):
+        self.data = one_hot_list
+
+    def __len__(self):
+        return len(self.data)
+
+    def __getitem__(self, idx):
+        return self.data[idx]
 
 
-def train_val_split_loader(data, split_ratio=0.5, batch_size=256, seed=None):
-    """Split into train / validation DataLoaders.
+def train_val_split_indices(n, split_ratio=0.5):
+    perm = torch.randperm(n).tolist()
 
-    When ``seed`` is given:
-      * the random permutation used for the split is seeded
-      * the train DataLoader's shuffle is seeded via a torch.Generator
-    so the same call always returns the same loaders.
-    """
-    g_split = torch.Generator()
-    if seed is not None:
-        g_split.manual_seed(seed)
-    data = data[torch.randperm(data.size(0), generator=g_split)]
-    split = max(1, int(len(data) * split_ratio))
-    train_data, val_data = data[:split], data[split:]
+    split = int(n * split_ratio)
 
-    g_loader = torch.Generator()
-    if seed is not None:
-        g_loader.manual_seed(seed)
+    train_idx = perm[:split]
+    val_idx = perm[split:]
 
-    train_loader = DataLoader(
-        TensorDataset(train_data),
-        batch_size=batch_size,
-        shuffle=True,
-        generator=g_loader,
-    )
-    val_loader = DataLoader(
-        TensorDataset(val_data),
-        batch_size=batch_size,
-        shuffle=False,
-    )
-    return train_loader, val_loader
+    return train_idx, val_idx

@@ -47,14 +47,6 @@ def build_vae(in_dim, vocab_size, device=DEVICE):
     return encoder, decoder
 
 
-def _unwrap(batch):
-    """DataLoader on a TensorDataset yields ``[tensor]``; unwrap to ``tensor``.
-    Pass-through if already a plain tensor."""
-    if isinstance(batch, (list, tuple)):
-        return batch[0]
-    return batch
-
-
 def _run_decoder(decoder, z, max_seq_len, batch_size, device):
     """Run the GRU decoder for all timesteps and return the output tensor."""
     z_in = z.unsqueeze(0)
@@ -67,134 +59,156 @@ def _run_decoder(decoder, z, max_seq_len, batch_size, device):
     return out
 
 
-def train(encoder, decoder, data_train, data_valid, max_seq_len, device=DEVICE,
-          log_dir=TENSORBOARD_LOG_DIR):
-    """
-    Run the full training loop with validation monitoring and early stopping.
+def train(
+    encoder,
+    decoder,
+    train_loader,
+    val_loader,
+    max_seq_len,
+    device=DEVICE,
+    log_dir=TENSORBOARD_LOG_DIR
+):
 
-    Prints train loss + validation reconstruction quality every 10 epochs.
-    Stops early if validation quality has not improved for 20 consecutive
-    reporting steps (i.e. 200 epochs) and is already above 60 %.
-
-    Logs scalars to TensorBoard (``log_dir``) live during training:
-      * Loss/train          (every epoch)
-      * Recon/train         (every reporting step)
-      * Recon/valid         (every reporting step)
-    Launch ``tensorboard --logdir runs`` in another terminal to watch.
-
-    Returns (encoder, decoder, history) where ``history`` is a dict with
-    keys ``epoch``, ``loss``, ``report_epoch``, ``train_quality`` and
-    ``valid_quality`` for plotting the training curve afterwards.
-    """
     opt_enc = torch.optim.Adam(encoder.parameters(), lr=LR_ENC)
     opt_dec = torch.optim.Adam(decoder.parameters(), lr=LR_DEC)
 
     writer = SummaryWriter(log_dir=log_dir)
+
     history = {
-        "epoch": [], "loss": [],
-        "report_epoch": [], "train_quality": [], "valid_quality": [],
+        "epoch": [],
+        "loss": [],
+        "report_epoch": [],
+        "train_quality": [],
+        "valid_quality": [],
     }
 
     best_valid_quality = 0.0
     epochs_without_improvement = 0
 
     for epoch in range(1, NUM_EPOCHS + 1):
-        # --- training pass ---
+
+        # -------------------------
+        # TRAIN
+        # -------------------------
         encoder.train()
         decoder.train()
 
         epoch_loss = 0.0
         num_batches = 0
 
-        for batch in data_train:
-            batch = _unwrap(batch).to(device, non_blocking=True)
-            if len(batch) == 0:
-                continue
+        for batch in train_loader:
+            batch = batch.to(device)
 
+            # (B, T, V) -> (B, T*V)
             inp_flat = batch.flatten(start_dim=1)
+
             z, mus, log_vars = encoder(inp_flat)
 
-            z_in = z.unsqueeze(0)
-            hidden = decoder.init_hidden(batch_size=len(batch))
-            out_one_hot = torch.zeros_like(batch, device=device)
-            for t in range(max_seq_len):
-                out_t, hidden = decoder(z_in, hidden)
-                out_one_hot[:, t, :] = out_t[0]
+            z_seq = z.unsqueeze(0).expand(max_seq_len, -1, -1)
+            hidden = decoder.init_hidden(batch.size(0))
+
+            out_seq, hidden = decoder(z_seq, hidden)
+
+            out_one_hot = out_seq.permute(1, 0, 2)
 
             loss = compute_elbo(batch, out_one_hot, mus, log_vars)
+
             opt_enc.zero_grad()
             opt_dec.zero_grad()
-            loss.backward(retain_graph=True)
-            nn.utils.clip_grad_norm_(decoder.parameters(), 0.5)
+            loss.backward()
+
+            torch.nn.utils.clip_grad_norm_(decoder.parameters(), 0.5)
+
             opt_enc.step()
             opt_dec.step()
+
             epoch_loss += loss.item()
             num_batches += 1
 
-        # --- record / log the average training loss for this epoch ---
         avg_loss = epoch_loss / max(1, num_batches)
+
         history["epoch"].append(epoch)
         history["loss"].append(avg_loss)
         writer.add_scalar("Loss/train", avg_loss, epoch)
 
-        # --- validation pass every 10 epochs ---
+        # -------------------------
+        # VALIDATION
+        # -------------------------
         if epoch % 10 == 0:
+
             encoder.eval()
             decoder.eval()
+
             with torch.no_grad():
-                # validation quality (averaged over the whole val_loader)
-                valid_quality_sum = 0.0
-                valid_count = 0
-                for val_batch in data_valid:
-                    val_batch = _unwrap(val_batch).to(device, non_blocking=True)
-                    inp_flat = val_batch.flatten(start_dim=1)
+
+                # ---- validation quality ----
+                valid_quality = 0.0
+                val_batches = 0
+
+                for batch in val_loader:
+                    batch = batch.to(device)
+                    inp_flat = batch.flatten(start_dim=1)
+
                     z, mus, log_vars = encoder(inp_flat)
-                    out_valid = _run_decoder(
-                        decoder,
-                        z,
-                        max_seq_len,
-                        batch_size=len(val_batch),
-                        device=device,
-                    )
-                    valid_quality_sum += compute_recon_quality(val_batch, out_valid)
-                    valid_count += 1
-                valid_quality = valid_quality_sum / max(1, valid_count)
 
-                # training quality — sample first 5 batches to keep this cheap
-                train_quality_sum = 0.0
-                train_count = 0
-                for tr_batch in data_train:
-                    tr_batch = _unwrap(tr_batch).to(device, non_blocking=True)
-                    inp_flat_tr = tr_batch.flatten(start_dim=1)
-                    z_tr, _, _ = encoder(inp_flat_tr)
-                    out_train = _run_decoder(
-                        decoder,
-                        z_tr,
-                        max_seq_len,
-                        batch_size=len(tr_batch),
-                        device=device,
-                    )
-                    train_quality_sum += compute_recon_quality(tr_batch, out_train)
-                    train_count += 1
-                    if train_count >= 5:
+                    z_in = z.unsqueeze(0)
+                    hidden = decoder.init_hidden(batch_size=batch.size(0))
+
+                    out_valid = torch.zeros_like(batch, device=device)
+
+                    for t in range(max_seq_len):
+                        out_t, hidden = decoder(z_in, hidden)
+                        out_valid[:, t, :] = out_t[0]
+
+                    valid_quality += compute_recon_quality(batch, out_valid)
+                    val_batches += 1
+
+                valid_quality /= max(1, val_batches)
+
+                # ---- training quality (sample subset) ----
+                train_quality = 0.0
+                train_batches = 0
+
+                for batch in train_loader:
+                    batch = batch.to(device)
+                    inp_flat = batch.flatten(start_dim=1)
+
+                    z, mus, log_vars = encoder(inp_flat)
+
+                    z_in = z.unsqueeze(0)
+                    hidden = decoder.init_hidden(batch_size=batch.size(0))
+
+                    out_train = torch.zeros_like(batch, device=device)
+
+                    for t in range(max_seq_len):
+                        out_t, hidden = decoder(z_in, hidden)
+                        out_train[:, t, :] = out_t[0]
+
+                    train_quality += compute_recon_quality(batch, out_train)
+                    train_batches += 1
+
+                    if train_batches >= 5:  # speed shortcut
                         break
-                train_quality = train_quality_sum / max(1, train_count)
 
-            # record + log to TensorBoard
+                train_quality /= max(1, train_batches)
+
             history["report_epoch"].append(epoch)
             history["train_quality"].append(train_quality)
             history["valid_quality"].append(valid_quality)
+
             writer.add_scalar("Recon/train", train_quality, epoch)
             writer.add_scalar("Recon/valid", valid_quality, epoch)
 
             print(
-                f"Epoch {epoch:>4d}/{NUM_EPOCHS}  |  "
-                f"loss: {avg_loss:.4f}  |  "
-                f"train recon: {train_quality:.1f}%  |  "
-                f"valid recon: {valid_quality:.1f}%"
+                f"Epoch {epoch:4d} | "
+                f"loss {avg_loss:.4f} | "
+                f"train {train_quality:.1f}% | "
+                f"val {valid_quality:.1f}%"
             )
 
-            # --- early stopping ---
+            # -------------------------
+            # EARLY STOPPING
+            # -------------------------
             if valid_quality > best_valid_quality:
                 best_valid_quality = valid_quality
                 epochs_without_improvement = 0
@@ -202,11 +216,11 @@ def train(encoder, decoder, data_train, data_valid, max_seq_len, device=DEVICE,
                 epochs_without_improvement += 1
 
             if epochs_without_improvement >= 20 and best_valid_quality > 60.0:
-                print(f"Early stopping at epoch {epoch} "
-                      f"(best valid quality: {best_valid_quality:.1f}%)")
+                print("Early stopping triggered")
                 break
 
     writer.close()
+
     print("Training complete.")
     return encoder, decoder, history
 

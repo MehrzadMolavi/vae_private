@@ -13,7 +13,7 @@ import pandas as pd
 from rdkit import Chem
 from rdkit.Chem import AllChem, SDWriter, MolToSmiles, MolFromSmiles
 
-from config import LATENT_DIM, KLD_ALPHA, PCA_SAVE_PATH, TSNE_SAVE_PATH
+from config import LATENT_DIM, KLD_ALPHA
 
 
 def canonical(smi):
@@ -82,12 +82,7 @@ def plot_training_curve(history, title=None, save_path=None):
 
 # Latent space visualizations
 
-def plot_pca_latent(
-    latent_array,
-    labels=None,
-    title=f"NHC VAE — latent space (PCA) - Latent Dim: {LATENT_DIM} - KLD: {KLD_ALPHA}",
-    save_path=PCA_SAVE_PATH,
-):
+def plot_pca_latent(latent_array, labels=None, title="NHC VAE — latent space (PCA)", save_path=None):
     """2-D PCA scatter of latent mu vectors."""
     n_components = min(2, latent_array.shape[0], latent_array.shape[1])
     pca = PCA(n_components=n_components)
@@ -116,13 +111,7 @@ def plot_pca_latent(
     return latent_2d
 
 
-def plot_tsne_latent(
-    latent_array,
-    nhc_smiles,
-    lambda_dict,
-    title=f"NHC VAE — latent space (t-SNE) - Latent Dim: {LATENT_DIM} - KLD: {KLD_ALPHA}",
-    save_path=TSNE_SAVE_PATH,
-):
+def plot_tsne_latent(latent_array, nhc_smiles, lambda_dict, title="VAE latent space (t-SNE)",save_path=None):
     """t-SNE visualization with density contours and GP-predicted lambda_max colouring."""
     nhc_smiles_canonical = [canonical(s) for s in nhc_smiles]
     lambda_lookup = {canonical(smi): lmax for smi, lmax in lambda_dict.items()}
@@ -184,7 +173,7 @@ def plot_tsne_latent(
     ax.legend(loc="upper right", fontsize=9, framealpha=0.8)
     plt.tight_layout()
     if save_path:
-        plt.savefig(save_path, dpi=300, bbox_inches="tight")
+        plt.savefig(save_path=TSNE_SAVE_PATH, dpi=300, bbox_inches="tight")
     plt.show()
     return latent_tsne
 
