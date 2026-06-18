@@ -1,3 +1,6 @@
+import random
+
+import numpy as np
 import torch
 from torch import nn
 from torch.utils.tensorboard import SummaryWriter
@@ -9,6 +12,19 @@ from config import (
     BATCH_SIZE, NUM_EPOCHS, LR_ENC, LR_DEC, KLD_ALPHA,
     MODEL_SAVE_PATH, DEVICE, TENSORBOARD_LOG_DIR,
 )
+
+
+def set_seed(seed):
+    """Seed Python, NumPy and PyTorch RNGs so a full run is reproducible.
+
+    Covers weight initialisation, the latent-space sampling in the VAE, and
+    DataLoader shuffling. Call once before building/training the model.
+    """
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
 
 
 def compute_elbo(x, x_hat, mus, log_vars, kld_alpha=KLD_ALPHA):
