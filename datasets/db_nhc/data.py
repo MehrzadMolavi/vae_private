@@ -9,8 +9,8 @@ from rdkit import Chem
 from rdkit.Chem import AllChem, rdmolfiles
 
 import ligands
-from ligands import linkers, wingtips, backbones
-from modules import reverse_smiles
+from ligands import linkers, wingtips, right_wingtips, backbones
+from modules import reverse_marked_smiles
 
 
 # --- Known experimental absorption data (SMILES -> lambda_max in nm) ---
@@ -76,7 +76,7 @@ def _add(smi, name, smiles_list, names_list, seen, xyz_subdir):
         if not ok:
             print(f"  [XYZ skip] embedding failed: {name}")
 
-def _monodentate_worker(j, wingtips, backbones, xyz_dir):
+def _monodentate_worker(j, wingtips, right_wingtips, backbones, xyz_dir):
     local_smiles = []
     local_names = []
     seen = set()
@@ -93,16 +93,14 @@ def _monodentate_worker(j, wingtips, backbones, xyz_dir):
     wt1 = wingtips[j]
 
     for k, bb in enumerate(backbones):
-        for l, wt2 in enumerate(wingtips):
-
-            smi = wt1[0] + bb[0] + reverse_smiles(wt2[0])
-            tag = "sym" if j == l else "asym"
+        for l, wt2 in enumerate(right_wingtips):
+            smi = wt1[0] + bb[0] + reverse_marked_smiles(wt2[0])
 
             name = (
-                f"mono_{tag}"
+                f"mono"
                 f"_W{j}_{_short(wt1[1])}"
                 f"_B{k}_{_short(bb[1])}"
-                f"_W{l}_{_short(wt2[1])}"
+                f"_RW{l}_{_short(wt2[1])}"
             )
             ##_embed_and_save_xyz(name, smi, os.path.join(sd, f"{name}.xyz"))
  #           print(f'xyz generated for {name}')
@@ -115,7 +113,7 @@ def _monodentate_worker(j, wingtips, backbones, xyz_dir):
 
     return local_smiles, local_names
 
-def _bidentate_worker(j, wingtips, backbones, linkers, xyz_dir):
+def _bidentate_worker(j, wingtips, right_wingtips, backbones, linkers, xyz_dir):
     local_smiles = []
     local_names = []
 
@@ -133,26 +131,21 @@ def _bidentate_worker(j, wingtips, backbones, linkers, xyz_dir):
     for k1, bb1 in enumerate(backbones):
         for i, lk in enumerate(linkers):
             for k2, bb2 in enumerate(backbones):
-                for l, wt2 in enumerate(wingtips):
+                for l, wt2 in enumerate(right_wingtips):
 
                     smi = (
-                        wt1[0]
-                        + bb1[0]
-                        + lk[0]
-                        + bb2[0]
-                        + reverse_smiles(wt2[0])
+                        wt1[0] + bb1[0] + lk[0] + bb2[0] + reverse_marked_smiles(wt2[0])
                     )
 
-                    w_tag = "sym" if j == l else "asym"
                     b_tag = "sym" if k1 == k2 else "asym"
 
                     name = (
-                        f"bi_W{w_tag}_B{b_tag}"
+                        f"bi_B{b_tag}"
                         f"_W{j}_{_short(wt1[1])}"
                         f"_B{k1}_{_short(bb1[1])}"
                         f"_L{i}_{_short(lk[1])}"
                         f"_B{k2}_{_short(bb2[1])}"
-                        f"_W{l}_{_short(wt2[1])}"
+                        f"_RW{l}_{_short(wt2[1])}"
                     )
                     ##_embed_and_save_xyz(name, smi, os.path.join(sd, f"{name}.xyz"))
                     local_smiles.append(smi)
@@ -160,7 +153,7 @@ def _bidentate_worker(j, wingtips, backbones, linkers, xyz_dir):
 
     return local_smiles, local_names
 
-def _ww_worker(j, wingtips, xyz_dir):
+def _ww_worker(j, wingtips, right_wingtips, xyz_dir):
     local_smiles = []
     local_names = []
 
@@ -175,22 +168,17 @@ def _ww_worker(j, wingtips, xyz_dir):
 
     wt1 = wingtips[j]
 
-    for l, wt2 in enumerate(wingtips):
+    for l, wt2 in enumerate(right_wingtips):
+        smi = wt1[0] + reverse_marked_smiles(wt2[0])
 
-        smi = wt1[0] + reverse_smiles(wt2[0])
-
-        name = (
-            f"WW"
-            f"_W{j}_{_short(wt1[1])}"
-            f"_W{l}_{_short(wt2[1])}"
-        )
+        name = f"WW_W{j}_{_short(wt1[1])}_RW{l}_{_short(wt2[1])}"
         ##_embed_and_save_xyz(name, smi, os.path.join(sd, f"{name}.xyz"))
         local_smiles.append(smi)
         local_names.append(name)
 
     return local_smiles, local_names
 
-def _wlw_worker(j, wingtips, linkers, xyz_dir):
+def _wlw_worker(j, wingtips, right_wingtips, linkers, xyz_dir):
     local_smiles = []
     local_names = []
 
@@ -206,15 +194,11 @@ def _wlw_worker(j, wingtips, linkers, xyz_dir):
     wt1 = wingtips[j]
 
     for i, lk in enumerate(linkers):
-        for l, wt2 in enumerate(wingtips):
-
-            smi = wt1[0] + lk[0] + reverse_smiles(wt2[0])
+        for l, wt2 in enumerate(right_wingtips):
+            smi = wt1[0] + lk[0] + reverse_marked_smiles(wt2[0])
 
             name = (
-                f"WLW"
-                f"_W{j}_{_short(wt1[1])}"
-                f"_L{i}_{_short(lk[1])}"
-                f"_W{l}_{_short(wt2[1])}"
+                f"WLW_W{j}_{_short(wt1[1])}_L{i}_{_short(lk[1])}_RW{l}_{_short(wt2[1])}"
             )
             ##_embed_and_save_xyz(name, smi, os.path.join(sd, f"{name}.xyz"))
             local_smiles.append(smi)
@@ -328,7 +312,7 @@ def generate_nhc_smiles(xyz_dir: str = None, cores=24):
     # 1. Monodentate
     # -------------------------
     results = Parallel(n_jobs=cores, backend="loky")(
-        delayed(_monodentate_worker)(j, wingtips, backbones, xyz_dir)
+        delayed(_monodentate_worker)(j, wingtips, right_wingtips, backbones, xyz_dir)
         for j in range(len(wingtips))
     )
 
@@ -340,7 +324,9 @@ def generate_nhc_smiles(xyz_dir: str = None, cores=24):
     # 2. Bidentate
     # -------------------------
     results = Parallel(n_jobs=cores, backend="loky")(
-        delayed(_bidentate_worker)(j, wingtips, backbones, linkers, xyz_dir)
+        delayed(_bidentate_worker)(
+            j, wingtips, right_wingtips, backbones, linkers, xyz_dir
+        )
         for j in range(len(wingtips))
     )
 
@@ -352,7 +338,8 @@ def generate_nhc_smiles(xyz_dir: str = None, cores=24):
     # 3. WW
     # -------------------------
     results = Parallel(n_jobs=cores, backend="loky")(
-        delayed(_ww_worker)(j, wingtips, xyz_dir) for j in range(len(wingtips))
+        delayed(_ww_worker)(j, wingtips, right_wingtips, xyz_dir)
+        for j in range(len(wingtips))
     )
 
     for s, n in results:
@@ -363,7 +350,7 @@ def generate_nhc_smiles(xyz_dir: str = None, cores=24):
     # 4. WLW
     # -------------------------
     results = Parallel(n_jobs=cores, backend="loky")(
-        delayed(_wlw_worker)(j, wingtips, linkers, xyz_dir)
+        delayed(_wlw_worker)(j, wingtips, right_wingtips, linkers, xyz_dir)
         for j in range(len(wingtips))
     )
 
