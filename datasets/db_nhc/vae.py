@@ -32,11 +32,10 @@ from data import (
     generate_nhc_smiles,
     smiles_to_selfies_list,
     build_padded_tensor,
-    train_val_split,
     train_val_split_indices, NHCDataset
 )
 from tokenizer import build_vocabulary, encode_selfies, decode_one_hot
-from train import build_vae, train, save_checkpoint
+from train import build_vae, train, evaluate_test_quality, save_checkpoint
 from evaluate import plot_pca_latent, plot_tsne_latent, plot_training_curve
 
 print("Device:", DEVICE)
@@ -119,18 +118,19 @@ def collate_pad(batch):
 
 
 # -------------------------
-# 5. Train / Val split (indices only)
+# 5. Train / Val / Test split (indices only)
 # -------------------------
-def train_val_split_indices(n, split_ratio=0.5):
+def train_val_test_split_indices(n, train_ratio=0.8, val_ratio=0.1):
     perm = torch.randperm(n).tolist()
-    split = max(1, int(n * split_ratio))
-    return perm[:split], perm[split:]
+    train_split = max(1, int(n * train_ratio))
+    val_split = train_split + max(1, int(n * val_ratio))
+    return perm[:train_split], perm[train_split:val_split], perm[val_split:]
 
 
-train_idx, val_idx = train_val_split_indices(len(dataset), 0.5)
+train_idx, val_idx, test_idx = train_val_test_split_indices(len(dataset), 0.8, 0.1)
 
 
-print(f"Train: {len(train_idx)} | Val: {len(val_idx)}")
+print(f"Train: {len(train_idx)} | Val: {len(val_idx)} | Test: {len(test_idx)}")
 
 
 # -------------------------
@@ -147,6 +147,15 @@ train_loader = DataLoader(
 
 val_loader = DataLoader(
     Subset(dataset, val_idx),
+    batch_size=BATCH_SIZE,
+    shuffle=False,
+    collate_fn=collate_pad,
+    num_workers=NUM_CORES,
+    pin_memory=True
+)
+
+test_loader = DataLoader(
+    Subset(dataset, test_idx),
     batch_size=BATCH_SIZE,
     shuffle=False,
     collate_fn=collate_pad,
@@ -192,6 +201,16 @@ encoder, decoder, history = train(
     max_seq_len=GLOBAL_MAX_SEQ_LEN,
     device=DEVICE,
 )
+
+# ## 5a. Test evaluation
+#
+# One-time check on the held-out test set, which the model never saw during
+# training or early stopping.
+
+test_quality = evaluate_test_quality(
+    encoder, decoder, test_loader, max_seq_len=GLOBAL_MAX_SEQ_LEN, device=DEVICE
+)
+print(f"Test reconstruction quality: {test_quality:.1f}%")
 
 # ## 5b. Training curve
 # 

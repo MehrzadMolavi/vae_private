@@ -241,6 +241,40 @@ def train(
     return encoder, decoder, history
 
 
+def evaluate_test_quality(encoder, decoder, test_loader, max_seq_len, device=DEVICE):
+    """One-off reconstruction-quality check on a held-out test set.
+
+    Mirrors the validation pass inside train(), but is meant to run once after
+    training (and early stopping) is finished, on data the model never saw.
+    """
+    encoder.eval()
+    decoder.eval()
+
+    test_quality = 0.0
+    test_batches = 0
+
+    with torch.no_grad():
+        for batch in test_loader:
+            batch = batch.to(device)
+            inp_flat = batch.flatten(start_dim=1)
+
+            z, mus, log_vars = encoder(inp_flat)
+
+            z_in = z.unsqueeze(0)
+            hidden = decoder.init_hidden(batch_size=batch.size(0))
+
+            out_test = torch.zeros_like(batch, device=device)
+
+            for t in range(max_seq_len):
+                out_t, hidden = decoder(z_in, hidden)
+                out_test[:, t, :] = out_t[0]
+
+            test_quality += compute_recon_quality(batch, out_test)
+            test_batches += 1
+
+    return test_quality / max(1, test_batches)
+
+
 def save_checkpoint(encoder, decoder, unique_symbols, symbol_to_index, max_seq_len, path=MODEL_SAVE_PATH):
     """Save model weights and tokenizer metadata to a .pt file."""
     state = {

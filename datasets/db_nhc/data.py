@@ -457,7 +457,7 @@ def build_padded_tensor(nhc_one_hot, device=None):
 
     return tensor, max_seq_len
 
-def train_val_split(data, split_ratio=0.8, seed=None):
+def train_val_test_split(data, train_ratio=0.8, val_ratio=0.1, seed=None):
     torch.cuda.empty_cache()
     if seed is not None:
         # Independent generator so the split is identical regardless of global RNG state.
@@ -466,8 +466,12 @@ def train_val_split(data, split_ratio=0.8, seed=None):
     else:
         perm = torch.randperm(data.size(0))
 
-    split = max(1, int(data.size(0) * split_ratio))
-    return data[perm[:split]], data[perm[split:]]
+    n = data.size(0)
+    train_split = max(1, int(n * train_ratio))
+    val_split = train_split + max(1, int(n * val_ratio))
+
+    train_idx, val_idx, test_idx = perm[:train_split], perm[train_split:val_split], perm[val_split:]
+    return data[train_idx], data[val_idx], data[test_idx]
 
 class NHCDataset(Dataset):
     def __init__(self, one_hot_list):
