@@ -23,8 +23,11 @@ from config import (
     BATCH_SIZE,
     TENSORBOARD_LOG_DIR,
     TSNE_SAVE_PATH,
+    UMAP_SAVE_PATH,
     PCA_SAVE_PATH,
     TRAIN_CURVE_SAVE_PATH,
+    COLOR_UMAP_BY_CLUSTER,
+    UMAP_N_CLUSTERS,
 )
 from torch.utils.data import DataLoader, Subset
 from data import (
@@ -36,7 +39,7 @@ from data import (
 )
 from tokenizer import build_vocabulary, encode_selfies, decode_one_hot
 from train import build_vae, train, evaluate_test_quality, save_checkpoint
-from evaluate import plot_pca_latent, plot_tsne_latent, plot_training_curve
+from evaluate import plot_pca_latent, plot_tsne_latent, plot_umap_latent, plot_training_curve
 
 print("Device:", DEVICE)
 print("Run name:", RUN_NAME)
@@ -245,8 +248,7 @@ from bo import encode_all_molecules
 all_latent_mu = encode_all_molecules(encoder, data, device=DEVICE)
 print(f"Latent matrix: {all_latent_mu.shape}")
 
-labels = [f"mol {i}" for i in range(len(nhc_selfies))]
-plot_pca_latent(all_latent_mu, labels=labels, save_path=PCA_SAVE_PATH)
+plot_pca_latent(all_latent_mu, save_path=PCA_SAVE_PATH)
 
 
 # ## 8. Latent space — t-SNE with known λmax
@@ -260,6 +262,22 @@ plot_tsne_latent(
     NHC_WATER,
     title="NHC VAE — latent space (t-SNE)",
     save_path=TSNE_SAVE_PATH,
+)
+
+
+# ## 8b. Latent space — UMAP with known λmax
+
+# In[14]:
+
+
+plot_umap_latent(
+    all_latent_mu,
+    nhc_smiles,
+    NHC_WATER,
+    title="NHC VAE — latent space (UMAP)",
+    save_path=UMAP_SAVE_PATH,
+    color_by_cluster=COLOR_UMAP_BY_CLUSTER,
+    n_clusters=UMAP_N_CLUSTERS,
 )
 
 

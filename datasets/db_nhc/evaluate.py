@@ -7,14 +7,22 @@ from matplotlib.colors import Normalize
 from matplotlib.lines import Line2D
 from sklearn.decomposition import PCA
 from sklearn.manifold import TSNE
+from sklearn.cluster import KMeans
 from sklearn.gaussian_process import GaussianProcessRegressor
 from sklearn.gaussian_process.kernels import Matern, WhiteKernel
 from scipy.stats import gaussian_kde
 import pandas as pd
 from rdkit import Chem
 from rdkit.Chem import AllChem, SDWriter, MolToSmiles, MolFromSmiles
+from umap import UMAP
 
-from config import LATENT_DIM, KLD_ALPHA
+from config import (
+    LATENT_DIM,
+    KLD_ALPHA,
+    UMAP_N_NEIGHBORS,
+    UMAP_MIN_DIST,
+    UMAP_N_CLUSTERS,
+)
 
 
 def canonical(smi):
@@ -363,6 +371,244 @@ def plot_tsne_latent(
         plt.savefig(save_path, dpi=300, bbox_inches="tight")
     plt.show()
     return latent_tsne
+
+
+def cluster_hue_colors(points, n_clusters):
+    """Cluster 2-D `points` with KMeans and assign each cluster a colour from a
+    continuous hue wheel, ordered by angle around the overall centroid so that
+    spatially neighbouring clusters get similar colours.
+
+    Returns (point_labels, color_map) where `point_labels[i]` is the cluster
+    index of `points[i]` and `color_map[cluster_idx]` is its RGBA colour.
+    """
+    n_clusters = max(1, min(n_clusters, len(points)))
+    kmeans = KMeans(n_clusters=n_clusters, random_state=42, n_init=10)
+    point_labels = kmeans.fit_predict(points)
+    centroids = kmeans.cluster_centers_
+
+    overall_center = points.mean(axis=0)
+    angles = np.arctan2(
+        centroids[:, 1] - overall_center[1], centroids[:, 0] - overall_center[0]
+    )
+    order = np.argsort(angles)
+
+    cmap = plt.get_cmap("hsv")
+    color_map = {
+        cluster_idx: cmap(rank / n_clusters)
+        for rank, cluster_idx in enumerate(order)
+    }
+    return point_labels, color_map
+
+
+def plot_umap_latent(
+    latent_array,
+    nhc_smiles,
+    lambda_dict,
+    title="VAE latent space (UMAP)",
+    save_path=None,
+    names=None,
+    color_by_segment=None,
+    highlight_segments=None,
+    show_known=True,
+    color_by_cluster=False,
+    n_clusters=UMAP_N_CLUSTERS,
+):
+    """UMAP visualization with density contours and GP-predicted lambda_max colouring.
+
+    Same behaviour and point colouring as ``plot_tsne_latent``, but uses UMAP
+    instead of t-SNE for the 2-D projection. n_neighbors and min_dist come
+    from ``config.UMAP_N_NEIGHBORS`` / ``config.UMAP_MIN_DIST``.
+
+    When ``color_by_cluster`` is True (and no highlight/segment colouring is
+    active), points are grouped into ``n_clusters`` KMeans clusters on the UMAP
+    embedding and coloured with a smooth hue wheel ordered by spatial position,
+    via :func:`cluster_hue_colors`.
+    """
+    nhc_smiles_canonical = [canonical(s) for s in nhc_smiles]
+    lambda_lookup = {canonical(smi): lmax for smi, lmax in lambda_dict.items()}
+    has_lambda = [canonical(smi) in lambda_lookup for smi in nhc_smiles]
+    lambda_vals = [lambda_lookup.get(canonical(smi), None) for smi in nhc_smiles]
+
+    n_samples = len(latent_array)
+    if n_samples < 3:
+        print(f"UMAP skipped: need at least 3 latent points, got {n_samples}.")
+        return None
+    # n_neighbors must satisfy 1 < n_neighbors < n_samples
+    n_neighbors = max(2, min(UMAP_N_NEIGHBORS, n_samples - 1))
+    reducer = UMAP(
+        n_components=2,
+        n_neighbors=n_neighbors,
+        min_dist=UMAP_MIN_DIST,
+        random_state=42,
+    )
+    latent_umap = reducer.fit_transform(latent_array)
+
+    X_known = np.array([latent_array[i] for i in range(len(nhc_smiles)) if has_lambda[i]])
+    y_known = np.array([lv for lv in lambda_vals if lv is not None], dtype=float)
+    if len(X_known) >= 2:
+        gp = GaussianProcessRegressor(
+            kernel=Matern(nu=2.5) + WhiteKernel(noise_level=1e-3),
+            normalize_y=True, n_restarts_optimizer=5,
+        )
+        gp.fit(X_known, y_known)
+        predicted_lambda_all, _ = gp.predict(latent_array, return_std=True)
+    else:
+        predicted_lambda_all = np.zeros(len(nhc_smiles))
+
+    fig, ax = plt.subplots(figsize=(9, 7))
+    ax.set_facecolor("#f9f9f9")
+
+    kde = gaussian_kde(latent_umap.T, bw_method=0.3)
+    x_min, x_max = latent_umap[:, 0].min() - 5, latent_umap[:, 0].max() + 5
+    y_min, y_max = latent_umap[:, 1].min() - 5, latent_umap[:, 1].max() + 5
+    xx, yy = np.mgrid[x_min:x_max:200j, y_min:y_max:200j]
+    density = kde(np.vstack([xx.ravel(), yy.ravel()])).reshape(xx.shape)
+    ax.contourf(xx, yy, density, levels=10, cmap="Blues", alpha=0.35, zorder=0)
+    ax.contour(xx, yy, density, levels=10, colors="steelblue", linewidths=0.5, alpha=0.6, zorder=1)
+
+    highlight_active = bool(highlight_segments) and any(highlight_segments.values())
+
+    def _name(i):
+        return names[i] if names is not None and i < len(names) else ""
+
+    if highlight_active and names is not None:
+        # Highlight only ligands matching the specified segments; grey out the rest.
+        matched = [
+            i
+            for i in range(len(latent_umap))
+            if matches_highlight(_name(i), highlight_segments)
+        ]
+        matched_set = set(matched)
+        bg = [i for i in range(len(latent_umap)) if i not in matched_set]
+        if bg:
+            ax.scatter(
+                latent_umap[bg, 0],
+                latent_umap[bg, 1],
+                color="lightgrey",
+                s=55,
+                alpha=0.5,
+                edgecolors="none",
+                zorder=2,
+                label="other",
+            )
+        group = {
+            i: highlight_group_label(_name(i), highlight_segments) for i in matched
+        }
+        unique_labels = sorted(set(group.values()))
+        cmap = plt.get_cmap("tab10" if len(unique_labels) <= 10 else "tab20")
+        color_map = {lab: cmap(i % cmap.N) for i, lab in enumerate(unique_labels)}
+        for lab in unique_labels:
+            idx = [i for i in matched if group[i] == lab]
+            ax.scatter(
+                latent_umap[idx, 0],
+                latent_umap[idx, 1],
+                color=color_map[lab],
+                s=120,
+                alpha=0.95,
+                edgecolors="black",
+                linewidths=0.5,
+                zorder=3,
+                label=lab,
+            )
+        print(
+            f"Highlight: {len(matched)} of {len(latent_umap)} ligands matched the specified segments."
+        )
+    elif color_by_segment and names is not None:
+        # Categorical colouring: one colour per unique segment combination.
+        labels = [
+            segment_combination_label(_name(i), color_by_segment)
+            for i in range(len(latent_umap))
+        ]
+        unique_labels = sorted(set(labels))
+        cmap = plt.get_cmap("tab10" if len(unique_labels) <= 10 else "tab20")
+        color_map = {lab: cmap(i % cmap.N) for i, lab in enumerate(unique_labels)}
+        for lab in unique_labels:
+            idx = [i for i, l in enumerate(labels) if l == lab]
+            ax.scatter(
+                latent_umap[idx, 0],
+                latent_umap[idx, 1],
+                color=color_map[lab],
+                s=90,
+                alpha=0.85,
+                edgecolors="grey",
+                linewidths=0.3,
+                zorder=2,
+                label=lab,
+            )
+    elif color_by_cluster:
+        # Smooth cluster colouring: KMeans clusters coloured by a hue wheel
+        # ordered by spatial position, so neighbouring clusters look similar.
+        point_clusters, cluster_colors = cluster_hue_colors(latent_umap, n_clusters)
+        for cluster_idx in sorted(set(point_clusters)):
+            idx = [i for i, c in enumerate(point_clusters) if c == cluster_idx]
+            ax.scatter(
+                latent_umap[idx, 0],
+                latent_umap[idx, 1],
+                color=cluster_colors[cluster_idx],
+                s=90,
+                alpha=0.85,
+                edgecolors="grey",
+                linewidths=0.3,
+                zorder=2,
+                label=f"cluster {cluster_idx}",
+            )
+    else:
+        norm = Normalize(
+            vmin=predicted_lambda_all.min(), vmax=predicted_lambda_all.max()
+        )
+        sc = ax.scatter(
+            latent_umap[:, 0],
+            latent_umap[:, 1],
+            c=predicted_lambda_all,
+            cmap="RdYlGn",
+            norm=norm,
+            s=90,
+            alpha=0.85,
+            edgecolors="grey",
+            linewidths=0.3,
+            zorder=2,
+        )
+        cbar = plt.colorbar(sc, ax=ax, pad=0.02)
+        cbar.set_label("GP-predicted lambda_max (nm)", fontsize=10)
+
+    if show_known:
+        hi_x = [latent_umap[i, 0] for i in range(len(latent_umap)) if has_lambda[i]]
+        hi_y = [latent_umap[i, 1] for i in range(len(latent_umap)) if has_lambda[i]]
+        hi_lv = [lambda_vals[i] for i in range(len(latent_umap)) if has_lambda[i]]
+        ax.scatter(
+            hi_x,
+            hi_y,
+            c="crimson",
+            s=200,
+            marker="*",
+            zorder=4,
+            edgecolors="black",
+            linewidths=0.8,
+            label="known lambda_max",
+        )
+        for x, y, lv in zip(hi_x, hi_y, hi_lv):
+            txt = ax.annotate(
+                f"lambda_max = {lv} nm",
+                xy=(x, y),
+                xytext=(10, 10),
+                textcoords="offset points",
+                fontsize=10,
+                color="crimson",
+                fontweight="bold",
+                bbox=dict(
+                    boxstyle="round,pad=0.25", fc="white", alpha=0.8, ec="crimson"
+                ),
+            )
+            txt.set_path_effects([pe.withStroke(linewidth=2, foreground="white")])
+
+    ax.set_xlabel("UMAP dimension 1", fontsize=12)
+    ax.set_ylabel("UMAP dimension 2", fontsize=12)
+    ax.set_title(title, fontsize=14)
+    plt.tight_layout()
+    if save_path:
+        plt.savefig(save_path, dpi=300, bbox_inches="tight")
+    plt.show()
+    return latent_umap
 
 
 def plot_bo_results(latent_array, bo_results, known_indices, y_train, save_path=None):
