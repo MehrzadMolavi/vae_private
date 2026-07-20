@@ -61,6 +61,17 @@ HIGHLIGHT_LINKERS = []  # e.g. ["o-phenylene"]
 # Mark the known-lambda_max ligands on the t-SNE / UMAP (crimson stars + annotations).
 SHOW_KNOWN_LIGANDS = True
 
+# Tanimoto latent-interpolation decay measurement.
+# For N_TANIMOTO_PAIRS random validation-molecule pairs (A, B), the code walks
+# the straight line from mu_A to mu_B in N_INTERP_STEPS points, decodes each
+# point back to a molecule, and records its Morgan-fingerprint Tanimoto
+# similarity to the ORIGINAL start molecule A. Averaged over all pairs, this
+# shows how gracefully the latent space "decays" from A to B.
+N_INTERP_STEPS = 11     # points along each A->B interpolation (x-axis steps 0..10)
+N_TANIMOTO_PAIRS = 50   # random validation pairs averaged into the curve
+TANIMOTO_FP_RADIUS = 2  # Morgan (ECFP4) fingerprint radius
+TANIMOTO_FP_BITS = 2048  # Morgan fingerprint length
+
 # UMAP hyperparameters
 # n_neighbors: size of the local neighbourhood used for manifold approximation.
 #   Lower values focus on local structure, higher values on global structure.
@@ -83,6 +94,7 @@ UMAP_N_CLUSTERS = 6
 TSNE_SAVE_PATH = f"practice/tsne/tsne_{RUN_NAME}.png"
 UMAP_SAVE_PATH = f"practice/umap/umap_{RUN_NAME}.png"
 PCA_SAVE_PATH = f"practice/pca/pca_{RUN_NAME}.png"
+TANIMOTO_SAVE_PATH = f"practice/tanimoto/tanimoto_{RUN_NAME}.png"
 TRAIN_CURVE_SAVE_PATH = f"practice/training_curve/training_curve_{RUN_NAME}.png"
 
 # Device

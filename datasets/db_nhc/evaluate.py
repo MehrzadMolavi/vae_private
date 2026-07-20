@@ -1,5 +1,6 @@
 import os
 import re
+import warnings
 import numpy as np
 import matplotlib.pyplot as plt
 import matplotlib.patheffects as pe
@@ -12,7 +13,8 @@ from sklearn.gaussian_process import GaussianProcessRegressor
 from sklearn.gaussian_process.kernels import Matern, WhiteKernel
 from scipy.stats import gaussian_kde
 import pandas as pd
-from rdkit import Chem
+import selfies as sf
+from rdkit import Chem, DataStructs
 from rdkit.Chem import AllChem, SDWriter, MolToSmiles, MolFromSmiles
 from umap import UMAP
 
@@ -22,6 +24,11 @@ from config import (
     UMAP_N_NEIGHBORS,
     UMAP_MIN_DIST,
     UMAP_N_CLUSTERS,
+    N_TANIMOTO_PAIRS,
+    N_INTERP_STEPS,
+    TANIMOTO_FP_RADIUS,
+    TANIMOTO_FP_BITS,
+    DEVICE,
 )
 
 
@@ -609,6 +616,134 @@ def plot_umap_latent(
         plt.savefig(save_path, dpi=300, bbox_inches="tight")
     plt.show()
     return latent_umap
+
+
+def _morgan_fp(smi, radius=TANIMOTO_FP_RADIUS, n_bits=TANIMOTO_FP_BITS):
+    """Morgan (ECFP) bit-vector fingerprint for a SMILES, or None if invalid."""
+    mol = MolFromSmiles(smi) if smi else None
+    if mol is None:
+        return None
+    return AllChem.GetMorganFingerprintAsBitVect(mol, radius, nBits=n_bits)
+
+
+def plot_tanimoto_decay(
+    all_latent_mu,
+    nhc_smiles,
+    decoder,
+    max_seq_len,
+    symbol_to_index,
+    pair_indices=None,
+    n_pairs=N_TANIMOTO_PAIRS,
+    n_steps=N_INTERP_STEPS,
+    fp_radius=TANIMOTO_FP_RADIUS,
+    fp_bits=TANIMOTO_FP_BITS,
+    device=DEVICE,
+    seed=42,
+    title="Tanimoto Decay in the Latent Space",
+    save_path=None,
+):
+    """Average Tanimoto-similarity decay along straight-line latent interpolations.
+
+    For each of ``n_pairs`` random molecule pairs (A, B) drawn from
+    ``pair_indices`` (the validation molecules by default), the straight line
+    from ``mu_A`` to ``mu_B`` is sampled at ``n_steps`` points. Each point is
+    decoded back to a molecule and its Morgan-fingerprint Tanimoto similarity to
+    the ORIGINAL start molecule A is recorded. The plotted curve is the mean
+    over all pairs.
+
+    Step 0 (mu_A) reflects how well the model reconstructs A, and the curve
+    decays toward the random-pair baseline as the walk approaches B. A gradual
+    decay indicates a smooth, well-organised latent space; an immediate drop
+    indicates a poorly structured one.
+
+    ``decode_latent_to_selfies`` is imported lazily from ``bo`` to avoid a
+    circular import at module load.
+
+    Returns
+    -------
+    mean_sim : (n_steps,) array — average Tanimoto similarity per interpolation
+               step, or None if no valid pairs could be decoded.
+    """
+    from bo import decode_latent_to_selfies
+
+    rng = np.random.default_rng(seed)
+    pool = (
+        list(pair_indices) if pair_indices is not None else list(range(len(nhc_smiles)))
+    )
+    if len(pool) < 2:
+        # Too few validation molecules to pair (e.g. tiny datasets) -> fall back
+        # to all molecules so a curve is still produced.
+        if pair_indices is not None and len(nhc_smiles) >= 2:
+            print(
+                f"Tanimoto decay: only {len(pool)} validation molecule(s); "
+                f"falling back to all {len(nhc_smiles)} molecules for pairing."
+            )
+            pool = list(range(len(nhc_smiles)))
+        else:
+            print("Tanimoto decay skipped: need at least 2 molecules to interpolate.")
+            return None
+
+    fractions = np.linspace(0.0, 1.0, n_steps)
+    sims = np.full((n_pairs, n_steps), np.nan)
+
+    n_done = 0
+    attempts = 0
+    max_attempts = n_pairs * 20  # guard against a dataset full of invalid SMILES
+    while n_done < n_pairs and attempts < max_attempts:
+        attempts += 1
+        i, j = (int(x) for x in rng.choice(pool, size=2, replace=False))
+        fp_start = _morgan_fp(nhc_smiles[i], fp_radius, fp_bits)
+        if fp_start is None:
+            continue  # start molecule must be valid to compare against
+
+        mu_a = np.asarray(all_latent_mu[i], dtype=float)
+        mu_b = np.asarray(all_latent_mu[j], dtype=float)
+        row = np.full(n_steps, np.nan)
+        for s, frac in enumerate(fractions):
+            z = (1.0 - frac) * mu_a + frac * mu_b
+            selfies_str = decode_latent_to_selfies(
+                z, decoder, max_seq_len, symbol_to_index, device
+            )
+            try:
+                smi = sf.decoder(selfies_str) if selfies_str else None
+            except Exception:
+                smi = None
+            fp = _morgan_fp(smi, fp_radius, fp_bits)
+            if fp is not None:
+                row[s] = DataStructs.TanimotoSimilarity(fp_start, fp)
+        sims[n_done] = row
+        n_done += 1
+
+    if n_done == 0:
+        print("Tanimoto decay skipped: no valid molecule pairs could be decoded.")
+        return None
+
+    # A step where every pair failed to decode a valid molecule becomes NaN
+    # (plotted as a gap); suppress numpy's "empty slice" warning for that case.
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", category=RuntimeWarning)
+        mean_sim = np.nanmean(sims[:n_done], axis=0)
+    print(f"Tanimoto decay averaged over {n_done} interpolation pairs.")
+
+    plt.figure(figsize=(7, 4.5))
+    plt.plot(
+        np.arange(n_steps),
+        mean_sim,
+        marker="o",
+        color="tab:red",
+        label=f"dim {LATENT_DIM}",
+    )
+    plt.xlabel("Interpolation step")
+    plt.ylabel("Average Tanimoto similarity")
+    plt.title(title)
+    plt.grid(True, alpha=0.4)
+    plt.legend()
+    plt.tight_layout()
+    if save_path:
+        os.makedirs(os.path.dirname(save_path), exist_ok=True)
+        plt.savefig(save_path, dpi=300, bbox_inches="tight")
+    plt.show()
+    return mean_sim
 
 
 def plot_bo_results(latent_array, bo_results, known_indices, y_train, save_path=None):

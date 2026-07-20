@@ -457,20 +457,36 @@ def build_padded_tensor(nhc_one_hot, device=None):
 
     return tensor, max_seq_len
 
-def train_val_test_split(data, train_ratio=0.8, val_ratio=0.1, seed=None):
-    torch.cuda.empty_cache()
+def split_indices(n, train_ratio=0.8, val_ratio=0.1, seed=None):
+    """Return (train_idx, val_idx, test_idx) as index lists for `n` molecules.
+
+    Uses the same deterministic permutation as ``train_val_test_split`` so the
+    indices returned here point to exactly the same train/val/test molecules.
+    Handy when you need to map a subset (e.g. the validation molecules) back to
+    positions in the full `nhc_smiles` / `all_latent_mu` arrays.
+    """
     if seed is not None:
         # Independent generator so the split is identical regardless of global RNG state.
         generator = torch.Generator().manual_seed(seed)
-        perm = torch.randperm(data.size(0), generator=generator)
+        perm = torch.randperm(n, generator=generator)
     else:
-        perm = torch.randperm(data.size(0))
+        perm = torch.randperm(n)
 
-    n = data.size(0)
     train_split = max(1, int(n * train_ratio))
     val_split = train_split + max(1, int(n * val_ratio))
 
-    train_idx, val_idx, test_idx = perm[:train_split], perm[train_split:val_split], perm[val_split:]
+    return (
+        perm[:train_split].tolist(),
+        perm[train_split:val_split].tolist(),
+        perm[val_split:].tolist(),
+    )
+
+
+def train_val_test_split(data, train_ratio=0.8, val_ratio=0.1, seed=None):
+    torch.cuda.empty_cache()
+    train_idx, val_idx, test_idx = split_indices(
+        data.size(0), train_ratio, val_ratio, seed
+    )
     return data[train_idx], data[val_idx], data[test_idx]
 
 class NHCDataset(Dataset):
