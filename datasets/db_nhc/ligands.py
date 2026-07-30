@@ -9,7 +9,6 @@ linkers = [
     ("Cc1ccccc1C", "o-phenylene"),
     ("c1cccc2cccc(c12)", "naphthyl"),
     ("Cc1ccc(cc1)C", "xylyl"),
-    ("Cc1ccc(cc1)C", "xylyl"),
     ("CCC", "isopropyl"),
     ("c(c1)cccc1", "m-benzyl"),
     # -------------------------
@@ -49,7 +48,7 @@ wingtips = [
 
 right_wingtips = [
     ("C[*](C)(C)", "isopropyl"),
-    ("c1ccc(cc1)C[*]", "benzyl"),
+    # ("c1ccc(cc1)C[*]", "benzyl"),
     ("c1cc(C(=O)O)ccc1C[*]", "NA1"),
     ("c1cc(C(=O)OCC)ccc1C[*]", "NA2"),
     ("c1cc(C(=O)NCC(=O)OCC)ccc1C[*]", "NA3"),
@@ -88,7 +87,6 @@ backbones = [
     ("N1CNC([C]1)", "Chart1-F"),
     ("N1C(C)(C)CC([C]1)", "CAAC-Cy"),
     ("N1C(c2ccccc2)OC([C]1)", "aoxy-NiPr"),
-    ("N1c2ccccc2CN([C]1)", "benzimidazolylidene"),
     ("N1C(=O)C(c2ccccc2)N([C]1)", "benzimidazolylidene+CO"),
     ("N1C(=O)C(C)(C)C(=O)N([C]1)", "benzimidazolylidene+2methyl"),
     ("N1C(=O)NC(=O)N([C]1)", "DAC7"),
@@ -104,8 +102,6 @@ backbones = [
     ("N1CC(C)(C)CN([C]1)", "Trazyl"),
     ("N1C2=CC=CC=C2CN([C]1)", "Anapy2"),
     ("N1[C]N(c2NccNc12)", "benzimidazolylidene"),
-    ("N1CCO([C]1)", "dihydroimidazol-2-ylidene(O)"),
-    ("N1C=CO([C]1)", "dihydroimidazol-2-ylidene(=O)"),
     # -------------------------
     #  # from where to connect?
     # ("N1CCS(C1(c1ccccc1))", "prolyl(s)+phenyl"),
