@@ -48,7 +48,7 @@ wingtips = [
 
 right_wingtips = [
     ("C[*](C)(C)", "isopropyl"),
-    # ("c1ccc(cc1)C[*]", "benzyl"),
+    ("c1ccc(cc1)C[*]", "benzyl"),
     ("c1cc(C(=O)O)ccc1C[*]", "NA1"),
     ("c1cc(C(=O)OCC)ccc1C[*]", "NA2"),
     ("c1cc(C(=O)NCC(=O)OCC)ccc1C[*]", "NA3"),
