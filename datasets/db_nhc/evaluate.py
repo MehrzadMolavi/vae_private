@@ -19,10 +19,8 @@ from rdkit.Chem import AllChem, SDWriter, MolToSmiles, MolFromSmiles
 from umap import UMAP
 
 from config import (
-    COLOR_TSNE_BY_SEGMENT,
     LATENT_DIM,
     KLD_ALPHA,
-    TSNE_SAVE_PATH,
     UMAP_N_NEIGHBORS,
     UMAP_MIN_DIST,
     UMAP_N_CLUSTERS,
@@ -203,91 +201,183 @@ def plot_tsne_latent(
     lambda_dict,
     title="VAE latent space (t-SNE)",
     save_path=None,
-    highlight=None,
     names=None,
+    color_by_segment=None,
+    highlight_segments=None,
+    show_known=True,
 ):
-    """2-D t-SNE of the latent space, coloured by lambda_max.
-    highlight: list of SMILES (or names, if `names` is given) to mark."""
-    n = len(latent_array)
-    if n < 3:
-        print(f"t-SNE skipped: need at least 3 points, got {n}.")
+    """t-SNE visualization with density contours and GP-predicted lambda_max colouring.
+
+    Point colouring (in priority order):
+      * highlight_segments -- dict of {segment: [fragment names]}. Ligands that
+        satisfy every non-empty constraint are coloured per matched combination;
+        all others are greyed out.
+      * color_by_segment   -- colour every point by one segment's combination.
+      * otherwise          -- GP-predicted lambda_max colourbar.
+    """
+    nhc_smiles_canonical = [canonical(s) for s in nhc_smiles]
+    lambda_lookup = {canonical(smi): lmax for smi, lmax in lambda_dict.items()}
+    has_lambda = [canonical(smi) in lambda_lookup for smi in nhc_smiles]
+    lambda_vals = [lambda_lookup.get(canonical(smi), None) for smi in nhc_smiles]
+
+    n_samples = len(latent_array)
+    if n_samples < 3:
+        print(f"t-SNE skipped: need at least 3 latent points, got {n_samples}.")
         return None
+    # perplexity must satisfy 0 < perplexity < n_samples
+    perplexity = max(1.0, min(5.0, n_samples - 1))
+    tsne = TSNE(n_components=2, perplexity=perplexity, random_state=42, init="pca")
+    latent_tsne = tsne.fit_transform(latent_array)
 
-    perplexity = max(1.0, min(5.0, n - 1))
-    coords = TSNE(
-        n_components=2, perplexity=perplexity, random_state=42, init="pca"
-    ).fit_transform(latent_array)
-
-    lookup = {canonical(s): v for s, v in lambda_dict.items()}
-    lam = [lookup.get(canonical(s)) for s in nhc_smiles]
-    known = [i for i, v in enumerate(lam) if v is not None]
-    unknown = [i for i, v in enumerate(lam) if v is None]
+    X_known = np.array([latent_array[i] for i in range(len(nhc_smiles)) if has_lambda[i]])
+    y_known = np.array([lv for lv in lambda_vals if lv is not None], dtype=float)
+    if len(X_known) >= 2:
+        gp = GaussianProcessRegressor(
+            kernel=Matern(nu=2.5) + WhiteKernel(noise_level=1e-3),
+            normalize_y=True, n_restarts_optimizer=5,
+        )
+        gp.fit(X_known, y_known)
+        predicted_lambda_all, _ = gp.predict(latent_array, return_std=True)
+    else:
+        predicted_lambda_all = np.zeros(len(nhc_smiles))
 
     fig, ax = plt.subplots(figsize=(9, 7))
-    ax.scatter(
-        coords[unknown, 0], coords[unknown, 1], color="lightgrey", s=60, label="unknown"
-    )
-    if known:
-        sc = ax.scatter(
-            coords[known, 0],
-            coords[known, 1],
-            c=[lam[i] for i in known],
-            cmap="RdYlGn",
-            s=120,
-            edgecolors="black",
-            linewidths=0.5,
-        )
-        plt.colorbar(sc, ax=ax, pad=0.02).set_label("lambda_max (nm)")
+    ax.set_facecolor("#f9f9f9")
 
-    # --- mark specific ligands ---
-    if highlight:
-        if isinstance(highlight, str):
-            highlight = [highlight]
-        canon_rows = {canonical(s): i for i, s in enumerate(nhc_smiles)}
+    kde = gaussian_kde(latent_tsne.T, bw_method=0.3)
+    x_min, x_max = latent_tsne[:, 0].min() - 5, latent_tsne[:, 0].max() + 5
+    y_min, y_max = latent_tsne[:, 1].min() - 5, latent_tsne[:, 1].max() + 5
+    xx, yy = np.mgrid[x_min:x_max:200j, y_min:y_max:200j]
+    density = kde(np.vstack([xx.ravel(), yy.ravel()])).reshape(xx.shape)
+    ax.contourf(xx, yy, density, levels=10, cmap="Blues", alpha=0.35, zorder=0)
+    ax.contour(xx, yy, density, levels=10, colors="steelblue", linewidths=0.5, alpha=0.6, zorder=1)
 
-        hits, labels, missing = [], [], []
-        for h_idx, s in enumerate(highlight):
-            row = canon_rows.get(canonical(s))
-            if row is None:
-                missing.append(h_idx)
-            else:
-                hits.append(row)
-                labels.append(h_idx)  # position in the highlight list
+    highlight_active = bool(highlight_segments) and any(highlight_segments.values())
 
-        ax.scatter(
-            coords[hits, 0],
-            coords[hits, 1],
-            marker="*",
-            s=350,
-            color="black",
-            edgecolors="yellow",
-            linewidths=1.2,
-            zorder=5,
-            label="highlighted",
-        )
-        for row, lab in zip(hits, labels):
-            ax.annotate(
-                str(lab),
-                coords[row],
-                xytext=(6, 6),
-                textcoords="offset points",
-                fontsize=9,
-                fontweight="bold",
-                zorder=6,
+    def _name(i):
+        return names[i] if names is not None and i < len(names) else ""
+
+    if highlight_active and names is not None:
+        # Highlight only ligands matching the specified segments; grey out the rest.
+        matched = [
+            i
+            for i in range(len(latent_tsne))
+            if matches_highlight(_name(i), highlight_segments)
+        ]
+        matched_set = set(matched)
+        bg = [i for i in range(len(latent_tsne)) if i not in matched_set]
+        if bg:
+            ax.scatter(
+                latent_tsne[bg, 0],
+                latent_tsne[bg, 1],
+                color="lightgrey",
+                s=55,
+                alpha=0.5,
+                edgecolors="none",
+                zorder=2,
+                label="other",
             )
+        group = {
+            i: highlight_group_label(_name(i), highlight_segments) for i in matched
+        }
+        unique_labels = sorted(set(group.values()))
+        cmap = plt.get_cmap("tab10" if len(unique_labels) <= 10 else "tab20")
+        color_map = {lab: cmap(i % cmap.N) for i, lab in enumerate(unique_labels)}
+        for lab in unique_labels:
+            idx = [i for i in matched if group[i] == lab]
+            ax.scatter(
+                latent_tsne[idx, 0],
+                latent_tsne[idx, 1],
+                color=color_map[lab],
+                s=120,
+                alpha=0.95,
+                edgecolors="black",
+                linewidths=0.5,
+                zorder=3,
+                label=lab,
+            )
+        print(
+            f"Highlight: {len(matched)} of {len(latent_tsne)} ligands matched the specified segments."
+        )
+    elif color_by_segment and names is not None:
+        # Categorical colouring: one colour per unique segment combination.
+        labels = [
+            segment_combination_label(_name(i), color_by_segment)
+            for i in range(len(latent_tsne))
+        ]
+        unique_labels = sorted(set(labels))
+        cmap = plt.get_cmap("tab10" if len(unique_labels) <= 10 else "tab20")
+        color_map = {lab: cmap(i % cmap.N) for i, lab in enumerate(unique_labels)}
+        for lab in unique_labels:
+            idx = [i for i, l in enumerate(labels) if l == lab]
+            ax.scatter(
+                latent_tsne[idx, 0],
+                latent_tsne[idx, 1],
+                color=color_map[lab],
+                s=90,
+                alpha=0.85,
+                edgecolors="grey",
+                linewidths=0.3,
+                zorder=2,
+                label=lab,
+            )
+    else:
+        norm = Normalize(
+            vmin=predicted_lambda_all.min(), vmax=predicted_lambda_all.max()
+        )
+        sc = ax.scatter(
+            latent_tsne[:, 0],
+            latent_tsne[:, 1],
+            c=predicted_lambda_all,
+            cmap="RdYlGn",
+            norm=norm,
+            s=90,
+            alpha=0.85,
+            edgecolors="grey",
+            linewidths=0.3,
+            zorder=2,
+        )
+        cbar = plt.colorbar(sc, ax=ax, pad=0.02)
+        cbar.set_label("GP-predicted lambda_max (nm)", fontsize=10)
 
-        if missing:
-            print(f"{len(missing)} highlight SMILES not found: indices {missing}")
+    if show_known:
+        hi_x = [latent_tsne[i, 0] for i in range(len(latent_tsne)) if has_lambda[i]]
+        hi_y = [latent_tsne[i, 1] for i in range(len(latent_tsne)) if has_lambda[i]]
+        hi_lv = [lambda_vals[i] for i in range(len(latent_tsne)) if has_lambda[i]]
+        ax.scatter(
+            hi_x,
+            hi_y,
+            c="crimson",
+            s=200,
+            marker="*",
+            zorder=4,
+            edgecolors="black",
+            linewidths=0.8,
+            label="known lambda_max",
+        )
+        for x, y, lv in zip(hi_x, hi_y, hi_lv):
+            txt = ax.annotate(
+                f"lambda_max = {lv} nm",
+                xy=(x, y),
+                xytext=(10, 10),
+                textcoords="offset points",
+                fontsize=10,
+                color="crimson",
+                fontweight="bold",
+                bbox=dict(
+                    boxstyle="round,pad=0.25", fc="white", alpha=0.8, ec="crimson"
+                ),
+            )
+            txt.set_path_effects([pe.withStroke(linewidth=2, foreground="white")])
 
-    ax.set_xlabel("t-SNE 1")
-    ax.set_ylabel("t-SNE 2")
-    ax.set_title(title)
-    ax.legend()
+    ax.set_xlabel("t-SNE dimension 1", fontsize=12)
+    ax.set_ylabel("t-SNE dimension 2", fontsize=12)
+    ax.set_title(title, fontsize=14)
     plt.tight_layout()
     if save_path:
-        plt.savefig(save_path=TSNE_SAVE_PATH, dpi=300, bbox_inches="tight")
+        plt.savefig(save_path, dpi=300, bbox_inches="tight")
     plt.show()
-    return coords
+    return latent_tsne
 
 
 def cluster_hue_colors(points, n_clusters):
@@ -536,7 +626,7 @@ def _morgan_fp(smi, radius=TANIMOTO_FP_RADIUS, n_bits=TANIMOTO_FP_BITS):
     return AllChem.GetMorganFingerprintAsBitVect(mol, radius, nBits=n_bits)
 
 
-def plot_tanimoto_decay(
+def compute_tanimoto_decay(
     all_latent_mu,
     nhc_smiles,
     decoder,
@@ -549,16 +639,14 @@ def plot_tanimoto_decay(
     fp_bits=TANIMOTO_FP_BITS,
     device=DEVICE,
     seed=42,
-    title="Tanimoto Decay in the Latent Space",
-    save_path=None,
 ):
-    """Average Tanimoto-similarity decay along straight-line latent interpolations.
+    """Compute (without plotting) the average Tanimoto-decay curve.
 
     For each of ``n_pairs`` random molecule pairs (A, B) drawn from
     ``pair_indices`` (the validation molecules by default), the straight line
     from ``mu_A`` to ``mu_B`` is sampled at ``n_steps`` points. Each point is
     decoded back to a molecule and its Morgan-fingerprint Tanimoto similarity to
-    the ORIGINAL start molecule A is recorded. The plotted curve is the mean
+    the ORIGINAL start molecule A is recorded. The returned curve is the mean
     over all pairs.
 
     Step 0 (mu_A) reflects how well the model reconstructs A, and the curve
@@ -634,26 +722,113 @@ def plot_tanimoto_decay(
         warnings.simplefilter("ignore", category=RuntimeWarning)
         mean_sim = np.nanmean(sims[:n_done], axis=0)
     print(f"Tanimoto decay averaged over {n_done} interpolation pairs.")
+    return mean_sim
+
+
+def plot_tanimoto_decay(
+    all_latent_mu,
+    nhc_smiles,
+    decoder,
+    max_seq_len,
+    symbol_to_index,
+    pair_indices=None,
+    n_pairs=N_TANIMOTO_PAIRS,
+    n_steps=N_INTERP_STEPS,
+    fp_radius=TANIMOTO_FP_RADIUS,
+    fp_bits=TANIMOTO_FP_BITS,
+    device=DEVICE,
+    seed=42,
+    latent_dim=LATENT_DIM,
+    title="Tanimoto Decay in the Latent Space",
+    save_path=None,
+    y_range=(0.0, 1.0),
+):
+    """Single-model Tanimoto-decay curve (one latent dimension).
+
+    Computes the curve via :func:`compute_tanimoto_decay` and plots it. The
+    y-axis is fixed to ``y_range`` (default 0-1). Returns the ``mean_sim`` array
+    (or None if no valid pairs could be decoded).
+    """
+    mean_sim = compute_tanimoto_decay(
+        all_latent_mu, nhc_smiles, decoder, max_seq_len, symbol_to_index,
+        pair_indices=pair_indices, n_pairs=n_pairs, n_steps=n_steps,
+        fp_radius=fp_radius, fp_bits=fp_bits, device=device, seed=seed,
+    )
+    if mean_sim is None:
+        return None
 
     plt.figure(figsize=(7, 4.5))
     plt.plot(
-        np.arange(n_steps),
+        np.arange(len(mean_sim)),
         mean_sim,
         marker="o",
         color="tab:red",
-        label=f"dim {LATENT_DIM}",
+        label=f"dim {latent_dim}",
     )
     plt.xlabel("Interpolation step")
     plt.ylabel("Average Tanimoto similarity")
     plt.title(title)
     plt.grid(True, alpha=0.4)
     plt.legend()
+    if y_range is not None:
+        plt.ylim(*y_range)
     plt.tight_layout()
     if save_path:
         os.makedirs(os.path.dirname(save_path), exist_ok=True)
         plt.savefig(save_path, dpi=300, bbox_inches="tight")
     plt.show()
     return mean_sim
+
+
+def plot_tanimoto_decay_multi(
+    curves,
+    title="Tanimoto Decay in the Latent Space",
+    save_path=None,
+    y_range=(0.0, 1.0),
+):
+    """Overlay several latent dimensions' Tanimoto-decay curves on one plot.
+
+    Parameters
+    ----------
+    curves : mapping or iterable of (latent_dim, mean_sim) pairs. ``mean_sim``
+        is the per-step curve from :func:`compute_tanimoto_decay`; None entries
+        (dimensions that produced no valid curve) are skipped.
+    y_range : (low, high) limits for the y-axis, fixed to 0-1 by default.
+
+    Curves are drawn sorted by latent dimension with distinct colours and a
+    "latent dim" legend, matching the axes of the single-model plot.
+    """
+    items = sorted(
+        ((int(dim), mean_sim) for dim, mean_sim in dict(curves).items()
+         if mean_sim is not None),
+        key=lambda kv: kv[0],
+    )
+    if not items:
+        print("Tanimoto sweep plot skipped: no curves to plot.")
+        return
+
+    cmap = plt.get_cmap("tab10")
+    plt.figure(figsize=(7, 4.5))
+    for k, (dim, mean_sim) in enumerate(items):
+        plt.plot(
+            np.arange(len(mean_sim)),
+            mean_sim,
+            marker="o",
+            color=cmap(k % 10),
+            label=f"dim {dim}",
+        )
+    plt.xlabel("Interpolation step")
+    plt.ylabel("Average Tanimoto similarity")
+    plt.title(title)
+    plt.grid(True, alpha=0.4)
+    plt.legend(title="latent dim")
+    if y_range is not None:
+        plt.ylim(*y_range)
+    plt.tight_layout()
+    if save_path:
+        os.makedirs(os.path.dirname(save_path), exist_ok=True)
+        plt.savefig(save_path, dpi=300, bbox_inches="tight")
+    plt.show()
 
 
 def plot_bo_results(latent_array, bo_results, known_indices, y_train, save_path=None):
@@ -748,3 +923,36 @@ def save_single_sdf(smi, name, fragment_type, index, out_dir):
         writer.write(mol)
     print(f"  {sdf_path}")
     return True
+
+# functoin for calculating the knn in the latent space for a given molecule
+def knn_latent_space(latent_array, molecule_index, k=5):
+    """Calculate the k-nearest neighbors in the latent space for a given molecule.
+
+    Parameters
+    ----------
+    latent_array : np.ndarray
+        The latent space representation of all molecules.
+    molecule_index : int
+        The index of the molecule for which to find the nearest neighbors.
+    k : int, optional
+        The number of nearest neighbors to return (default is 5).
+
+    Returns
+    -------
+    distances : np.ndarray
+        The distances to the k-nearest neighbors.
+    indices : np.ndarray
+        The indices of the k-nearest neighbors in the latent_array.
+    """
+    if molecule_index < 0 or molecule_index >= len(latent_array):
+        raise ValueError("molecule_index is out of bounds.")
+
+    # Calculate distances from the specified molecule to all others
+    target_vector = latent_array[molecule_index]
+    distances = np.linalg.norm(latent_array - target_vector, axis=1)
+
+    # Get the indices of the k-nearest neighbors (excluding the molecule itself)
+    neighbor_indices = np.argsort(distances)[1:k+1]
+    neighbor_distances = distances[neighbor_indices]
+
+    return neighbor_distances, neighbor_indices

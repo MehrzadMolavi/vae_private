@@ -1,0 +1,10 @@
+torch
+numpy
+selfies
+rdkit
+scikit-learn
+scipy
+matplotlib
+pandas
+tensorboard
+optuna

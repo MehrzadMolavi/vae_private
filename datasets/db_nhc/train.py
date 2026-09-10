@@ -25,36 +25,57 @@ def set_seed(seed):
     torch.manual_seed(seed)
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
+def cross_entropy(logits, target):
+    """Manual cross-entropy — same result as nn.CrossEntropyLoss.
+    logits : (N, C) raw scores   (N rows, C = vocab size)
+    target : (N,)   correct token index for each row
+    """
+    # 1. logits -> probabilities (softmax); subtract max for numerical safety
+    logits = logits - logits.max(dim=1, keepdim=True).values
+    probs = torch.exp(logits) / torch.exp(logits).sum(dim=1, keepdim=True)
 
+    # 2. grab the probability the model gave to the CORRECT token
+    correct_probs = probs[torch.arange(len(target)), target]
+
+    # 3. cross-entropy = average of  -log(correct probability)
+    return (-torch.log(correct_probs)).mean()
 
 def compute_elbo(x, x_hat, mus, log_vars, kld_alpha=KLD_ALPHA):
     """ELBO = cross-entropy reconstruction loss + KL divergence."""
     inp = x_hat.reshape(-1, x_hat.shape[2])
     target = x.reshape(-1, x.shape[2]).argmax(1)
-    recon_loss = nn.CrossEntropyLoss()(inp, target)
+    recon_loss = cross_entropy(inp, target)
     kld = -0.5 * torch.mean(1.0 + log_vars - mus.pow(2) - log_vars.exp())
     return recon_loss + kld_alpha * kld
 
 
 def compute_recon_quality(x, x_hat):
     """Percentage of token positions correctly reconstructed."""
-    x_idx = x.reshape(-1, x.shape[2]).argmax(1)
-    x_hat_idx = x_hat.reshape(-1, x_hat.shape[2]).argmax(1)
-    return 100.0 * (x_idx == x_hat_idx).float().mean().item()
+    _, x_hat_idx = x_hat.reshape(-1, x_hat.shape[2]).max(1)
+    _, x_idx     = x.reshape(-1, x.shape[2]).max(1)
+
+    differences = 1. - torch.abs(x_hat_idx - x_idx)
+    differences = torch.clamp(differences, min=0., max=1.).float()   # was .double()
+    quality     = 100. * torch.mean(differences)
+    return quality.item()
 
 
-def build_vae(in_dim, vocab_size, device=DEVICE):
-    """Instantiate VAEEncoder and VAEDecoder and move them to device."""
+def build_vae(in_dim, vocab_size, device=DEVICE, latent_dim=LATENT_DIM):
+    """Instantiate VAEEncoder and VAEDecoder and move them to device.
+
+    ``latent_dim`` defaults to ``config.LATENT_DIM`` (unchanged single-run
+    behaviour); the latent-dimension sweep passes a different value per model.
+    """
     encoder = VAEEncoder(
         in_dimension=in_dim,
         layer_1d=LAYER_1D,
         layer_2d=LAYER_2D,
         layer_3d=LAYER_3D,
-        latent_dimension=LATENT_DIM,
+        latent_dimension=latent_dim,
     ).to(device)
 
     decoder = VAEDecoder(
-        latent_dimension=LATENT_DIM,
+        latent_dimension=latent_dim,
         gru_stack_size=GRU_STACK,
         gru_neurons_num=GRU_NEURONS,
         out_dimension=vocab_size,
@@ -256,7 +277,8 @@ def evaluate_test_quality(encoder, decoder, test_loader, max_seq_len, device=DEV
     with torch.no_grad():
         for batch in test_loader:
             batch = batch.to(device)
-            inp_flat = batch.flatten(start_dim=1)
+
+             = batch.flatten(start_dim=1)
 
             z, mus, log_vars = encoder(inp_flat)
 

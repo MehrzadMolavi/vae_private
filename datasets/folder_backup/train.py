@@ -1,0 +1,289 @@
+import random
+
+import numpy as np
+import torch
+from torch import nn
+from torch.utils.tensorboard import SummaryWriter
+
+from model import VAEEncoder, VAEDecoder
+from config import (
+    LATENT_DIM, LAYER_1D, LAYER_2D, LAYER_3D,
+    GRU_STACK, GRU_NEURONS,
+    BATCH_SIZE, NUM_EPOCHS, LR_ENC, LR_DEC, KLD_ALPHA,
+    MODEL_SAVE_PATH, DEVICE, TENSORBOARD_LOG_DIR,
+)
+
+
+def set_seed(seed):
+    """Seed Python, NumPy and PyTorch RNGs so a full run is reproducible.
+
+    Covers weight initialisation, the latent-space sampling in the VAE, and
+    DataLoader shuffling. Call once before building/training the model.
+    """
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+
+
+def compute_elbo(x, x_hat, mus, log_vars, kld_alpha=KLD_ALPHA):
+    """ELBO = cross-entropy reconstruction loss + KL divergence."""
+    inp = x_hat.reshape(-1, x_hat.shape[2])
+    target = x.reshape(-1, x.shape[2]).argmax(1)
+    recon_loss = nn.CrossEntropyLoss()(inp, target)
+    kld = -0.5 * torch.mean(1.0 + log_vars - mus.pow(2) - log_vars.exp())
+    return recon_loss + kld_alpha * kld
+
+
+def compute_recon_quality(x, x_hat):
+    """Percentage of token positions correctly reconstructed."""
+    x_idx = x.reshape(-1, x.shape[2]).argmax(1)
+    x_hat_idx = x_hat.reshape(-1, x_hat.shape[2]).argmax(1)
+    return 100.0 * (x_idx == x_hat_idx).float().mean().item()
+
+
+def build_vae(in_dim, vocab_size, device=DEVICE):
+    """Instantiate VAEEncoder and VAEDecoder and move them to device."""
+    encoder = VAEEncoder(
+        in_dimension=in_dim,
+        layer_1d=LAYER_1D,
+        layer_2d=LAYER_2D,
+        layer_3d=LAYER_3D,
+        latent_dimension=LATENT_DIM,
+    ).to(device)
+
+    decoder = VAEDecoder(
+        latent_dimension=LATENT_DIM,
+        gru_stack_size=GRU_STACK,
+        gru_neurons_num=GRU_NEURONS,
+        out_dimension=vocab_size,
+    ).to(device)
+
+    return encoder, decoder
+
+
+def _run_decoder(decoder, z, max_seq_len, batch_size, device):
+    """Run the GRU decoder for all timesteps and return the output tensor."""
+    z_in = z.unsqueeze(0)
+    hidden = decoder.init_hidden(batch_size=batch_size)
+    out = torch.zeros(batch_size, max_seq_len, z.shape[-1] if False else
+                      decoder.decode_FC.out_features, device=device)
+    for t in range(max_seq_len):
+        out_t, hidden = decoder(z_in, hidden)
+        out[:, t, :] = out_t[0]
+    return out
+
+
+def train(
+    encoder,
+    decoder,
+    train_loader,
+    val_loader,
+    max_seq_len,
+    device=DEVICE,
+    log_dir=TENSORBOARD_LOG_DIR
+):
+
+    opt_enc = torch.optim.Adam(encoder.parameters(), lr=LR_ENC)
+    opt_dec = torch.optim.Adam(decoder.parameters(), lr=LR_DEC)
+
+    writer = SummaryWriter(log_dir=log_dir)
+
+    history = {
+        "epoch": [],
+        "loss": [],
+        "report_epoch": [],
+        "train_quality": [],
+        "valid_quality": [],
+    }
+
+    best_valid_quality = 0.0
+    epochs_without_improvement = 0
+
+    for epoch in range(1, NUM_EPOCHS + 1):
+
+        # -------------------------
+        # TRAIN
+        # -------------------------
+        encoder.train()
+        decoder.train()
+
+        epoch_loss = 0.0
+        num_batches = 0
+
+        for batch in train_loader:
+            batch = batch.to(device)
+
+            # (B, T, V) -> (B, T*V)
+            inp_flat = batch.flatten(start_dim=1)
+
+            z, mus, log_vars = encoder(inp_flat)
+
+            z_seq = z.unsqueeze(0).expand(max_seq_len, -1, -1)
+            hidden = decoder.init_hidden(batch.size(0))
+
+            out_seq, hidden = decoder(z_seq, hidden)
+
+            out_one_hot = out_seq.permute(1, 0, 2)
+
+            loss = compute_elbo(batch, out_one_hot, mus, log_vars)
+
+            opt_enc.zero_grad()
+            opt_dec.zero_grad()
+            loss.backward()
+
+            torch.nn.utils.clip_grad_norm_(decoder.parameters(), 0.5)
+
+            opt_enc.step()
+            opt_dec.step()
+
+            epoch_loss += loss.item()
+            num_batches += 1
+
+        avg_loss = epoch_loss / max(1, num_batches)
+
+        history["epoch"].append(epoch)
+        history["loss"].append(avg_loss)
+        writer.add_scalar("Loss/train", avg_loss, epoch)
+
+        # -------------------------
+        # VALIDATION
+        # -------------------------
+        if epoch % 10 == 0:
+
+            encoder.eval()
+            decoder.eval()
+
+            with torch.no_grad():
+
+                # ---- validation quality ----
+                valid_quality = 0.0
+                val_batches = 0
+
+                for batch in val_loader:
+                    batch = batch.to(device)
+                    inp_flat = batch.flatten(start_dim=1)
+
+                    z, mus, log_vars = encoder(inp_flat)
+
+                    z_in = z.unsqueeze(0)
+                    hidden = decoder.init_hidden(batch_size=batch.size(0))
+
+                    out_valid = torch.zeros_like(batch, device=device)
+
+                    for t in range(max_seq_len):
+                        out_t, hidden = decoder(z_in, hidden)
+                        out_valid[:, t, :] = out_t[0]
+
+                    valid_quality += compute_recon_quality(batch, out_valid)
+                    val_batches += 1
+
+                valid_quality /= max(1, val_batches)
+
+                # ---- training quality (sample subset) ----
+                train_quality = 0.0
+                train_batches = 0
+
+                for batch in train_loader:
+                    batch = batch.to(device)
+                    inp_flat = batch.flatten(start_dim=1)
+
+                    z, mus, log_vars = encoder(inp_flat)
+
+                    z_in = z.unsqueeze(0)
+                    hidden = decoder.init_hidden(batch_size=batch.size(0))
+
+                    out_train = torch.zeros_like(batch, device=device)
+
+                    for t in range(max_seq_len):
+                        out_t, hidden = decoder(z_in, hidden)
+                        out_train[:, t, :] = out_t[0]
+
+                    train_quality += compute_recon_quality(batch, out_train)
+                    train_batches += 1
+
+                    if train_batches >= 5:  # speed shortcut
+                        break
+
+                train_quality /= max(1, train_batches)
+
+            history["report_epoch"].append(epoch)
+            history["train_quality"].append(train_quality)
+            history["valid_quality"].append(valid_quality)
+
+            writer.add_scalar("Recon/train", train_quality, epoch)
+            writer.add_scalar("Recon/valid", valid_quality, epoch)
+
+            print(
+                f"Epoch {epoch:4d} | "
+                f"loss {avg_loss:.4f} | "
+                f"train {train_quality:.1f}% | "
+                f"val {valid_quality:.1f}%"
+            )
+
+            # -------------------------
+            # EARLY STOPPING
+            # -------------------------
+            if valid_quality > best_valid_quality:
+                best_valid_quality = valid_quality
+                epochs_without_improvement = 0
+            else:
+                epochs_without_improvement += 1
+
+            if epochs_without_improvement >= 20 and best_valid_quality > 60.0:
+                print("Early stopping triggered")
+                break
+
+    writer.close()
+
+    print("Training complete.")
+    return encoder, decoder, history
+
+
+def evaluate_test_quality(encoder, decoder, test_loader, max_seq_len, device=DEVICE):
+    """One-off reconstruction-quality check on a held-out test set.
+
+    Mirrors the validation pass inside train(), but is meant to run once after
+    training (and early stopping) is finished, on data the model never saw.
+    """
+    encoder.eval()
+    decoder.eval()
+
+    test_quality = 0.0
+    test_batches = 0
+
+    with torch.no_grad():
+        for batch in test_loader:
+            batch = batch.to(device)
+            inp_flat = batch.flatten(start_dim=1)
+
+            z, mus, log_vars = encoder(inp_flat)
+
+            z_in = z.unsqueeze(0)
+            hidden = decoder.init_hidden(batch_size=batch.size(0))
+
+            out_test = torch.zeros_like(batch, device=device)
+
+            for t in range(max_seq_len):
+                out_t, hidden = decoder(z_in, hidden)
+                out_test[:, t, :] = out_t[0]
+
+            test_quality += compute_recon_quality(batch, out_test)
+            test_batches += 1
+
+    return test_quality / max(1, test_batches)
+
+
+def save_checkpoint(encoder, decoder, unique_symbols, symbol_to_index, max_seq_len, path=MODEL_SAVE_PATH):
+    """Save model weights and tokenizer metadata to a .pt file."""
+    state = {
+        "encoder_state_dict": encoder.state_dict(),
+        "decoder_state_dict": decoder.state_dict(),
+        "alphabet": unique_symbols,
+        "symbol_to_index": symbol_to_index,
+        "max_len": max_seq_len,
+        "latent_dim": LATENT_DIM,
+    }
+    torch.save(state, path)
+    print(f"Model saved to {path}")

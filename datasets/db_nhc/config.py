@@ -11,7 +11,14 @@ NUM_CORES = 16
 SEED = 42
 
 # VAE hyperparameters
-LATENT_DIM = 25
+LATENT_DIM = 16
+
+# Latent-dimension sweep. Each value trains a fresh VAE (all other
+# hyperparameters fixed); their Tanimoto-decay curves are overlaid on ONE plot
+# (see TANIMOTO_SWEEP_SAVE_PATH), while every other plot (PCA / t-SNE / UMAP /
+# training curve) is saved separately per dimension. Edit this list to change
+# the range.
+LATENT_DIM_SWEEP = [4, 6, 8, 12, 16, 32]
 LAYER_1D = 256
 LAYER_2D = 128
 LAYER_3D = 64
@@ -34,6 +41,26 @@ RUN_NAME = (
     f"ld{LATENT_DIM}_ep{NUM_EPOCHS}_bs{BATCH_SIZE}"
     f"_kld{KLD_ALPHA}_lr{LR_ENC}"
 )
+
+
+def run_name_for(latent_dim):
+    """RUN_NAME for a given latent dimension (all other hyperparameters fixed).
+
+    Used by the latent-dimension sweep so each dimension's figures and
+    TensorBoard logs get their own non-overwriting names.
+    """
+    return (
+        f"ld{latent_dim}_ep{NUM_EPOCHS}_bs{BATCH_SIZE}"
+        f"_kld{KLD_ALPHA}_lr{LR_ENC}"
+    )
+
+
+def fig_path_for(kind, latent_dim):
+    """Per-dimension figure path, e.g. fig_path_for('pca', 8) ->
+    'practice/pca/pca_ld8_...png'. `kind` is one of
+    'pca', 'tsne', 'umap', 'training_curve'.
+    """
+    return f"practice/{kind}/{kind}_{run_name_for(latent_dim)}.png"
 
 # TensorBoard log directory (view with: tensorboard --logdir runs)
 TENSORBOARD_LOG_DIR = f"./runs/{RUN_NAME}"
@@ -95,6 +122,12 @@ TSNE_SAVE_PATH = f"practice/tsne/tsne_{RUN_NAME}.png"
 UMAP_SAVE_PATH = f"practice/umap/umap_{RUN_NAME}.png"
 PCA_SAVE_PATH = f"practice/pca/pca_{RUN_NAME}.png"
 TANIMOTO_SAVE_PATH = f"practice/tanimoto/tanimoto_{RUN_NAME}.png"
+# Combined Tanimoto-decay plot for the latent-dimension sweep (spans several
+# dimensions, so no single ld in the name).
+TANIMOTO_SWEEP_SAVE_PATH = (
+    f"practice/tanimoto/tanimoto_sweep_ep{NUM_EPOCHS}_bs{BATCH_SIZE}"
+    f"_kld{KLD_ALPHA}_lr{LR_ENC}.png"
+)
 TRAIN_CURVE_SAVE_PATH = f"practice/training_curve/training_curve_{RUN_NAME}.png"
 
 # Device

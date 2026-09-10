@@ -130,10 +130,7 @@ def _bidentate_worker(j, wingtips, right_wingtips, backbones, linkers, xyz_dir):
 
     for k1, bb1 in enumerate(backbones):
         for i, lk in enumerate(linkers):
-            for k2 in range(
-                k1, len(backbones)
-            ):  # only k2 >= k1  → no mirrored backbone pairs
-                bb2 = backbones[k2]
+            for k2, bb2 in enumerate(backbones):
                 for l, wt2 in enumerate(right_wingtips):
 
                     smi = (
@@ -142,11 +139,19 @@ def _bidentate_worker(j, wingtips, right_wingtips, backbones, linkers, xyz_dir):
 
                     b_tag = "sym" if k1 == k2 else "asym"
 
+                    name = (
+                        f"bi_B{b_tag}"
+                        f"_W{j}_{_short(wt1[1])}"
+                        f"_B{k1}_{_short(bb1[1])}"
+                        f"_L{i}_{_short(lk[1])}"
+                        f"_B{k2}_{_short(bb2[1])}"
+                        f"_RW{l}_{_short(wt2[1])}"
+                    )
                     ##_embed_and_save_xyz(name, smi, os.path.join(sd, f"{name}.xyz"))
                     local_smiles.append(smi)
+                    local_names.append(name)
 
     return local_smiles, local_names
-
 
 def _ww_worker(j, wingtips, right_wingtips, xyz_dir):
     local_smiles = []
@@ -172,7 +177,6 @@ def _ww_worker(j, wingtips, right_wingtips, xyz_dir):
         local_names.append(name)
 
     return local_smiles, local_names
-
 
 def _wlw_worker(j, wingtips, right_wingtips, linkers, xyz_dir):
     local_smiles = []
@@ -202,7 +206,6 @@ def _wlw_worker(j, wingtips, right_wingtips, linkers, xyz_dir):
 
     return local_smiles, local_names
 
-
 def _wbl_worker(j, wingtips, backbones, linkers, xyz_dir):
     local_smiles = []
     local_names = []
@@ -220,15 +223,20 @@ def _wbl_worker(j, wingtips, backbones, linkers, xyz_dir):
 
     for k, bb in enumerate(backbones):
         for i, lk in enumerate(linkers):
+
             smi = wt[0] + bb[0] + lk[0]
 
-            name = f"WBL_W{j}_{_short(wt[1])}_B{k}_{_short(bb[1])}_L{i}_{_short(lk[1])}"
+            name = (
+                f"WBL"
+                f"_W{j}_{_short(wt[1])}"
+                f"_B{k}_{_short(bb[1])}"
+                f"_L{i}_{_short(lk[1])}"
+            )
             ##_embed_and_save_xyz(name, smi, os.path.join(sd, f"{name}.xyz"))
             local_smiles.append(smi)
             local_names.append(name)
 
     return local_smiles, local_names
-
 
 def _wblb_worker(j, wingtips, backbones, linkers, xyz_dir):
     local_smiles = []
@@ -248,6 +256,7 @@ def _wblb_worker(j, wingtips, backbones, linkers, xyz_dir):
     for k1, bb1 in enumerate(backbones):
         for i, lk in enumerate(linkers):
             for k2, bb2 in enumerate(backbones):
+
                 smi = wt[0] + bb1[0] + lk[0] + bb2[0]
 
                 name = (
@@ -262,7 +271,6 @@ def _wblb_worker(j, wingtips, backbones, linkers, xyz_dir):
                 local_names.append(name)
 
     return local_smiles, local_names
-
 
 def _blb_worker(k1, backbones, linkers, xyz_dir):
     local_smiles = []
@@ -281,6 +289,7 @@ def _blb_worker(k1, backbones, linkers, xyz_dir):
 
     for i, lk in enumerate(linkers):
         for k2, bb2 in enumerate(backbones):
+
             smi = bb1[0] + lk[0] + bb2[0]
 
             name = (
@@ -294,7 +303,6 @@ def _blb_worker(k1, backbones, linkers, xyz_dir):
             local_names.append(name)
 
     return local_smiles, local_names
-
 
 def generate_nhc_smiles(xyz_dir: str = None, cores=24):
 
@@ -389,33 +397,21 @@ def generate_nhc_smiles(xyz_dir: str = None, cores=24):
     print(f"Generated {len(all_smiles)} molecules (joblib parallel).")
     return all_smiles, all_names
 
-
 import selfies as sf
-
 
 def _smiles_chunk_to_selfies(chunk):
     valid_smiles = []
     selfies_out = []
-    canon_keys = []
 
     for smi in chunk:
         try:
-            s = sf.encoder(smi, strict=True)
+            selfies_out.append(sf.encoder(smi, strict=True))
+            valid_smiles.append(smi)
         except Exception:
             # avoid printing inside workers (slow + messy)
-            continue
+            pass
 
-        try:
-            key = _canonical_from_selfies(s)  # canonical structure, for dedup
-        except Exception:
-            key = None
-
-        valid_smiles.append(smi)
-        selfies_out.append(s)
-        canon_keys.append(key)
-
-    return valid_smiles, selfies_out, canon_keys
-
+    return valid_smiles, selfies_out
 
 def smiles_to_selfies_list(smiles_list, cores=24):
     if not smiles_list:
@@ -434,23 +430,10 @@ def smiles_to_selfies_list(smiles_list, cores=24):
 
     valid_smiles = []
     selfies_list = []
-    seen = set()  # canonical structures already kept
-    n_dropped = 0  # same-molecule duplicates skipped
 
-    for vsmiles, selfies, canon_keys in results:
-        for smi, s, key in zip(vsmiles, selfies, canon_keys):
-            if key is not None and key in seen:
-                n_dropped += 1
-                continue
-            if key is not None:
-                seen.add(key)
-            valid_smiles.append(smi)
-            selfies_list.append(s)
-
-    print(
-        f"[dedup]  kept {len(selfies_list)} unique structure(s), "
-        f"dropped {n_dropped} same-molecule duplicate(s)"
-    )
+    for vsmiles, selfies in results:
+        valid_smiles.extend(vsmiles)
+        selfies_list.extend(selfies)
 
     return valid_smiles, selfies_list
 
