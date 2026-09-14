@@ -1,5 +1,5 @@
 import random
-
+from torch.utils.data import DataLoader
 import numpy as np
 import torch
 from torch import nn
@@ -278,7 +278,7 @@ def evaluate_test_quality(encoder, decoder, test_loader, max_seq_len, device=DEV
         for batch in test_loader:
             batch = batch.to(device)
 
-             = batch.flatten(start_dim=1)
+            inp_flat = batch.flatten(start_dim=1)
 
             z, mus, log_vars = encoder(inp_flat)
 

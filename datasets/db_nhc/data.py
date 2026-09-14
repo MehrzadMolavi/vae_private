@@ -7,6 +7,7 @@ import torch
 import selfies as sf
 from rdkit import Chem
 from rdkit.Chem import AllChem, rdmolfiles
+from config import DEVICE
 
 import ligands
 from ligands import linkers, wingtips, right_wingtips, backbones

@@ -1,4 +1,5 @@
-# practice folder
 practice/
 runs/
-latest_Images/ 
+latest_Images/
+__pycache__/
+*.pyc

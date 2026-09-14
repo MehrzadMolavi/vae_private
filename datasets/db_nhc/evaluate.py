@@ -2,6 +2,7 @@ import os
 import re
 import warnings
 import numpy as np
+import torch
 import matplotlib.pyplot as plt
 import matplotlib.patheffects as pe
 from matplotlib.colors import Normalize
@@ -956,3 +957,14 @@ def knn_latent_space(latent_array, molecule_index, k=5):
     neighbor_distances = distances[neighbor_indices]
 
     return neighbor_distances, neighbor_indices
+
+def encode_all_molecules(encoder, data, device=DEVICE):
+    """Return a (N, latent_dim) array of mu vectors for every molecule in data."""
+    encoder.eval()
+    latent_mus = []
+    with torch.no_grad():
+        for i in range(data.size(0)):
+            inp_flat = data[i].unsqueeze(0).flatten(start_dim=1)
+            _, mu, _ = encoder(inp_flat)
+            latent_mus.append(mu.cpu().numpy()[0])
+    return np.array(latent_mus)
