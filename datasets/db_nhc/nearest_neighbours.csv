@@ -1,0 +1,7 @@
+rank,index,distance,SMILES,Structure
+query,7,0.000,C(C)(C)N1CCN([C]1)Cc1ccccc1CN1CCCCCN([C]1)C(c1ccccc1),<rdkit.Chem.rdchem.Mol object at 0x145252490>
+1,5,0.007,C(C)(C)N1CCN([C]1)Cc1ccccc1CN1[C]N(c2ccccc12)C(c1ncccc1),<rdkit.Chem.rdchem.Mol object at 0x145252110>
+2,10,0.009,C(C)(C)N1CCN([C]1)Cc1ccccc1CN1CCCN([C]1)C(c1ccccc1),<rdkit.Chem.rdchem.Mol object at 0x1456bf680>
+3,16,0.010,C(C)(C)N1CCN([C]1)c(c1)cccc1N1[C]N(c2ccccc12)C(c1ccccc1),<rdkit.Chem.rdchem.Mol object at 0x1456bf450>
+4,4,0.011,C(C)(C)N1CCN([C]1)Cc1ccccc1CN1[C]N(c2ccccc12)C(c1ccccc1),<rdkit.Chem.rdchem.Mol object at 0x1456be2d0>
+5,17,0.014,C(C)(C)N1CCN([C]1)c(c1)cccc1N1[C]N(c2ccccc12)C(c1ncccc1),<rdkit.Chem.rdchem.Mol object at 0x1456bf840>

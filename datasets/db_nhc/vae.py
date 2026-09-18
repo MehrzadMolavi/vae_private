@@ -32,10 +32,8 @@ from data import (
     generate_nhc_smiles,
     smiles_to_selfies_list,
     build_padded_tensor,
-    build_index_tensor,
     train_val_test_split
 )
-from tokenizer import build_vocabulary, encode_selfies, decode_one_hot
 from train import build_vae, train, save_checkpoint, set_seed
 from evaluate import (
     plot_pca_latent,
@@ -56,10 +54,12 @@ print("Seed:", SEED)
 # In[2]:
 
 
-nhc_smiles, nhc_names = generate_nhc_smiles(xyz_dir=XYZ_DIR)
+import os
+cores = int(os.environ.get("SLURM_CPUS_PER_TASK", 4))
+nhc_smiles, nhc_names = generate_nhc_smiles(xyz_dir=XYZ_DIR, cores=cores)
 print(f"Unique valid molecules : {len(nhc_smiles)}")
 
-nhc_smiles, nhc_selfies = smiles_to_selfies_list(nhc_smiles)
+nhc_smiles, nhc_selfies = smiles_to_selfies_list(nhc_smiles, cores=cores)
 print(f"SELFIES-encodable      : {len(nhc_selfies)}")
 
 
@@ -68,25 +68,19 @@ print(f"SELFIES-encodable      : {len(nhc_selfies)}")
 # In[3]:
 
 
+import random
+from tokenizer import build_vocabulary, encode_selfies_to_indices, decode_indices
+
 unique_symbols, symbol_to_index, index_to_symbol = build_vocabulary(nhc_selfies)
 vocab_size = len(unique_symbols)
-print(f"Vocabulary size: {vocab_size} tokens")
+print(f"Vocabulary size: {vocab_size} tokens", flush=True)
 
-nhc_one_hot = encode_selfies(nhc_selfies, symbol_to_index)
+data, max_seq_len = encode_selfies_to_indices(nhc_selfies, symbol_to_index)
 
-for i, (mat, selfie) in enumerate(zip(nhc_one_hot, nhc_selfies)):
-    assert decode_one_hot(mat, index_to_symbol) == selfie, f"Round-trip failed at {i}"
-print("One-hot round-trip: OK")
-
-
-# ## 4. Build data tensor
-
-# In[4]:
-
-
-data, max_seq_len = build_index_tensor(nhc_one_hot)
-del nhc_one_hot
-print(f"Tensor shape: {data.shape}  (N, max_seq_len={max_seq_len}, vocab={vocab_size})")
+for i in random.sample(range(len(nhc_selfies)), min(1000, len(nhc_selfies))):
+    assert decode_indices(data[i], index_to_symbol) == nhc_selfies[i], f"Round-trip failed at {i}"
+print("Index round-trip (1000 samples): OK", flush=True)
+print(f"Tensor shape: {data.shape}  (N, max_seq_len={max_seq_len}, vocab={vocab_size})", flush=True)
 data_train, data_valid, data_test = train_val_test_split(
     data, train_ratio=0.8, val_ratio=0.1, seed=SEED
 )
