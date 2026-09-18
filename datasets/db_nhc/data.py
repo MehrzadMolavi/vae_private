@@ -458,6 +458,15 @@ def build_padded_tensor(nhc_one_hot, device=None):
 
     return tensor, max_seq_len
 
+
+def build_index_tensor(nhc_one_hot):
+    vocab_size = nhc_one_hot[0].shape[0]
+    max_seq_len = max(mat.shape[1] for mat in nhc_one_hot)
+    idx = np.full((len(nhc_one_hot), max_seq_len), vocab_size, dtype=np.int16)  # vocab_size = padding
+    for i, mat in enumerate(nhc_one_hot):
+        idx[i, :mat.shape[1]] = mat.argmax(axis=0)   # one-hot column -> token number
+    return torch.from_numpy(idx), max_seq_len
+
 def split_indices(n, train_ratio=0.8, val_ratio=0.1, seed=None):
     """Return (train_idx, val_idx, test_idx) as index lists for `n` molecules.
 

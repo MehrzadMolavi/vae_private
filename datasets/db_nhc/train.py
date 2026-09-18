@@ -3,6 +3,7 @@ from torch.utils.data import DataLoader
 import numpy as np
 import torch
 from torch import nn
+import torch.nn.functional as F
 from torch.utils.tensorboard import SummaryWriter
 
 from model import VAEEncoder, VAEDecoder
@@ -25,6 +26,21 @@ def set_seed(seed):
     torch.manual_seed(seed)
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
+
+
+def to_one_hot(batch, vocab_size, device):
+    """Turn a batch of token indices into the one-hot tensor the model expects.
+
+    The dataset is stored as small integer indices (B, T) to save memory.
+    Only the current batch is expanded, on the GPU.
+
+    batch : (B, T) integer tensor; the value ``vocab_size`` marks padding
+    returns: (B, T, vocab_size) float32 tensor, padding rows all-zero
+    """
+    one_hot = F.one_hot(batch.to(device).long(), vocab_size + 1)
+    return one_hot[..., :vocab_size].float()
+
+
 def cross_entropy(logits, target):
     """Manual cross-entropy — same result as nn.CrossEntropyLoss.
     logits : (N, C) raw scores   (N rows, C = vocab size)
@@ -102,6 +118,7 @@ def train(
     train_loader,
     val_loader,
     max_seq_len,
+    vocab_size,
     device=DEVICE,
     log_dir=TENSORBOARD_LOG_DIR
 ):
@@ -134,7 +151,8 @@ def train(
         num_batches = 0
 
         for batch in train_loader:
-            batch = batch.to(device)
+            # (B, T) indices -> (B, T, V) one-hot, on device
+            batch = to_one_hot(batch, vocab_size, device)
 
             # (B, T, V) -> (B, T*V)
             inp_flat = batch.flatten(start_dim=1)
@@ -183,7 +201,7 @@ def train(
                 val_batches = 0
 
                 for batch in val_loader:
-                    batch = batch.to(device)
+                    batch = to_one_hot(batch, vocab_size, device)
                     inp_flat = batch.flatten(start_dim=1)
 
                     z, mus, log_vars = encoder(inp_flat)
@@ -207,7 +225,7 @@ def train(
                 train_batches = 0
 
                 for batch in train_loader:
-                    batch = batch.to(device)
+                    batch = to_one_hot(batch, vocab_size, device)
                     inp_flat = batch.flatten(start_dim=1)
 
                     z, mus, log_vars = encoder(inp_flat)
@@ -262,7 +280,7 @@ def train(
     return encoder, decoder, history
 
 
-def evaluate_test_quality(encoder, decoder, test_loader, max_seq_len, device=DEVICE):
+def evaluate_test_quality(encoder, decoder, test_loader, max_seq_len, vocab_size, device=DEVICE):
     """One-off reconstruction-quality check on a held-out test set.
 
     Mirrors the validation pass inside train(), but is meant to run once after
@@ -276,7 +294,7 @@ def evaluate_test_quality(encoder, decoder, test_loader, max_seq_len, device=DEV
 
     with torch.no_grad():
         for batch in test_loader:
-            batch = batch.to(device)
+            batch = to_one_hot(batch, vocab_size, device)
 
             inp_flat = batch.flatten(start_dim=1)
 
