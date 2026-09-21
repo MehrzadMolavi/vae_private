@@ -42,19 +42,9 @@ def to_one_hot(batch, vocab_size, device):
 
 
 def cross_entropy(logits, target):
-    """Manual cross-entropy — same result as nn.CrossEntropyLoss.
-    logits : (N, C) raw scores   (N rows, C = vocab size)
-    target : (N,)   correct token index for each row
-    """
-    # 1. logits -> probabilities (softmax); subtract max for numerical safety
-    logits = logits - logits.max(dim=1, keepdim=True).values
-    probs = torch.exp(logits) / torch.exp(logits).sum(dim=1, keepdim=True)
-
-    # 2. grab the probability the model gave to the CORRECT token
-    correct_probs = probs[torch.arange(len(target)), target]
-
-    # 3. cross-entropy = average of  -log(correct probability)
-    return (-torch.log(correct_probs)).mean()
+    """Manual cross-entropy, numerically stable — same result as nn.CrossEntropyLoss."""
+    log_probs = logits - torch.logsumexp(logits, dim=1, keepdim=True)
+    return -log_probs[torch.arange(len(target)), target].mean()
 
 def compute_elbo(x, x_hat, mus, log_vars, kld_alpha=KLD_ALPHA):
     """ELBO = cross-entropy reconstruction loss + KL divergence."""
@@ -168,11 +158,16 @@ def train(
 
             loss = compute_elbo(batch, out_one_hot, mus, log_vars)
 
+            if not torch.isfinite(loss):
+                raise RuntimeError(f"Non-finite loss ({loss.item()}) at epoch {epoch}, batch {num_batches}")
+
             opt_enc.zero_grad()
             opt_dec.zero_grad()
             loss.backward()
 
-            torch.nn.utils.clip_grad_norm_(decoder.parameters(), 0.5)
+            torch.nn.utils.clip_grad_norm_(
+                list(encoder.parameters()) + list(decoder.parameters()), 0.5
+            )
 
             opt_enc.step()
             opt_dec.step()
