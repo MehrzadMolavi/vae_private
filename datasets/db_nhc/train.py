@@ -149,12 +149,13 @@ def train(
 
             z, mus, log_vars = encoder(inp_flat)
 
-            z_seq = z.unsqueeze(0).expand(max_seq_len, -1, -1)
-            hidden = decoder.init_hidden(batch.size(0))
+            out_one_hot = decoder(z, max_seq_len)
+            # z_seq = z.unsqueeze(0).expand(max_seq_len, -1, -1)
+            # hidden = decoder.init_hidden(batch.size(0))
 
-            out_seq, hidden = decoder(z_seq, hidden)
+            # out_seq, hidden = decoder(z_seq, hidden)
 
-            out_one_hot = out_seq.permute(1, 0, 2)
+            # out_one_hot = out_seq.permute(1, 0, 2)
 
             loss = compute_elbo(batch, out_one_hot, mus, log_vars)
 
@@ -201,14 +202,15 @@ def train(
 
                     z, mus, log_vars = encoder(inp_flat)
 
-                    z_in = z.unsqueeze(0)
-                    hidden = decoder.init_hidden(batch_size=batch.size(0))
+                    out_valid = decoder(z, max_seq_len)
+                    # z_in = z.unsqueeze(0)
+                    # hidden = decoder.init_hidden(batch_size=batch.size(0))
 
-                    out_valid = torch.zeros_like(batch, device=device)
+                    # out_valid = torch.zeros_like(batch, device=device)
 
-                    for t in range(max_seq_len):
-                        out_t, hidden = decoder(z_in, hidden)
-                        out_valid[:, t, :] = out_t[0]
+                    # for t in range(max_seq_len):
+                    #     out_t, hidden = decoder(z_in, hidden)
+                    #     out_valid[:, t, :] = out_t[0]
 
                     valid_quality += compute_recon_quality(batch, out_valid)
                     val_batches += 1
@@ -225,14 +227,15 @@ def train(
 
                     z, mus, log_vars = encoder(inp_flat)
 
-                    z_in = z.unsqueeze(0)
-                    hidden = decoder.init_hidden(batch_size=batch.size(0))
+                    out_train = decoder(z, max_seq_len)
+                    # z_in = z.unsqueeze(0)
+                    # hidden = decoder.init_hidden(batch_size=batch.size(0))
 
-                    out_train = torch.zeros_like(batch, device=device)
+                    # out_train = torch.zeros_like(batch, device=device)
 
-                    for t in range(max_seq_len):
-                        out_t, hidden = decoder(z_in, hidden)
-                        out_train[:, t, :] = out_t[0]
+                    # for t in range(max_seq_len):
+                    #     out_t, hidden = decoder(z_in, hidden)
+                    #     out_train[:, t, :] = out_t[0]
 
                     train_quality += compute_recon_quality(batch, out_train)
                     train_batches += 1

@@ -2,9 +2,9 @@
 # coding: utf-8
 
 # # VAE Training
-# 
+#
 # Covers: data generation → tokenisation → model training → checkpoint saving → latent space visualisation.
-# 
+#
 # Run `bo.ipynb` separately once a checkpoint exists.
 
 # ## 1. Imports
@@ -90,14 +90,14 @@ print(
 
 
 # ## 5a. Monitor training in TensorBoard
-# 
+#
 # Run the cell below **before** training. It launches TensorBoard inside the
 # notebook so you can watch `Loss/train` and `Recon/train` · `Recon/valid`
 # update live while the next cell trains.
-# 
+#
 # On the GPU cluster you can instead run in a terminal:
 # `tensorboard --logdir runs --port 6006` and open the forwarded port.
-# 
+#
 
 # ## 5. Train VAE
 
@@ -106,8 +106,8 @@ print(
 
 from torch.utils.data import DataLoader
 
-train_loader = DataLoader(data_train, batch_size=4, shuffle=True)
-val_loader = DataLoader(data_valid, batch_size=4)
+train_loader = DataLoader(data_train, batch_size=128, shuffle=True)
+val_loader = DataLoader(data_valid, batch_size=128)
 
 in_dim = max_seq_len * vocab_size
 encoder, decoder = build_vae(in_dim=in_dim, vocab_size=vocab_size, device=DEVICE)
@@ -123,9 +123,9 @@ encoder, decoder, history = train(
 
 
 # ## 5b. Training curve
-# 
+#
 # Plots ELBO loss and reconstruction quality, saved as `TRAIN_CURVE_SAVE_PATH`.
-# 
+#
 
 # In[ ]:
 
@@ -297,4 +297,3 @@ if torch.cuda.is_available():
     print("GPU name:", torch.cuda.get_device_name(0))
     free, total = torch.cuda.mem_get_info()
     print(f"Free {free/1e9:.2f} GB / Total {total/1e9:.2f} GB")
-

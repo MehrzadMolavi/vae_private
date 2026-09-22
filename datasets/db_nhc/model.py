@@ -51,6 +51,8 @@ class VAEDecoder(nn.Module):
         w = next(self.parameters())
         return w.new_zeros(self.gru_stack_size, batch_size, self.gru_neurons_num)
 
-    def forward(self, z, hidden):
-        l1, hidden = self.decode_RNN(z, hidden)
-        return self.decode_FC(l1), hidden
+    def forward(self, z, max_seq_len):
+        hidden = self.init_hidden(z.size(0))
+        z_seq = z.unsqueeze(1).expand(-1, max_seq_len, -1)
+        l1, hidden = self.decode_RNN(z_seq)
+        return self.decode_FC(l1)
