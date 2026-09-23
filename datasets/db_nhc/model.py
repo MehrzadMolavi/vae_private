@@ -53,6 +53,7 @@ class VAEDecoder(nn.Module):
 
     def forward(self, z, max_seq_len):
         hidden = self.init_hidden(z.size(0))
-        z_seq = z.unsqueeze(1).expand(-1, max_seq_len, -1)
-        l1, hidden = self.decode_RNN(z_seq)
-        return self.decode_FC(l1)
+        z_seq = z.unsqueeze(0).expand(max_seq_len, -1, -1)
+        l1, hidden = self.decode_RNN(z_seq, hidden)
+        out = self.decode_FC(l1)
+        return out.transpose(0, 1)
