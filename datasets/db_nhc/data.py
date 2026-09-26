@@ -1,3 +1,38 @@
+"""Builds the NHC ligand dataset and prepares it for the VAE.
+
+This file does the data steps that come before training:
+
+1. Build candidate NHC (N-heterocyclic carbene) ligands as SMILES strings.
+   Each ligand is made by joining SMILES fragments (wingtips, backbones,
+   linkers) from ``ligands.py``.
+2. Convert the SMILES strings to SELFIES and drop those that fail.
+3. Turn encoded molecules into padded tensors.
+4. Split the data into train, validation and test sets.
+
+It also holds a few known experimental absorption maxima (``NHC_WATER``,
+``NHC_DCM``) used to label molecules in plots.
+
+Uses:
+    * ``ligands.py``: the fragment lists.
+    * ``modules.py``: ``reverse_marked_smiles``, which rewrites right-hand
+      wingtips so they can be appended.
+
+Used by:
+    * ``vae.py``: the main pipeline. Calls ``generate_nhc_smiles``,
+      ``smiles_to_selfies_list`` and ``train_val_test_split``, and reads
+      ``NHC_WATER``.
+    * ``sweep.py``: uses ``NHC_WATER`` and ``split_indices``.
+    * ``tokenizer.py``: ``encode_selfies_to_indices`` produces the same output
+      as ``build_index_tensor``, without the one-hot step.
+
+How fragments join:
+    Each fragment is a SMILES string whose last main-chain atom bonds to the
+    first atom of the next fragment. Plain string concatenation therefore
+    gives one connected molecule. In ``ligands.py``, right-hand wingtips mark
+    their attachment atom with ``[*]``. ``reverse_marked_smiles`` rewrites
+    them to start at that atom and removes the ``[*]``, so they can go last.
+"""
+
 from joblib import Parallel, delayed
 from torch.utils.data import Dataset, Subset
 import os
@@ -15,6 +50,7 @@ from modules import reverse_marked_smiles
 
 
 # --- Known experimental absorption data (SMILES -> lambda_max in nm) ---
+# "[C]" in these SMILES is the carbene carbon.
 
 NHC_WATER = {
     "c1ccc(cc1)CN1[C]N(c2ccccc12)Cc1ccccc1CN1[C]N(c2ccccc12)Cc1ccccc1": 784,
@@ -33,21 +69,43 @@ NHC_DCM = {
 # ---------------------------------------------------------------------------
 
 def _short(name: str, maxlen: int = 10) -> str:
-    """Alphanumeric-only, truncated label suitable for file names."""
+    """Makes a short, file-name-safe label from a fragment name.
+
+    Args:
+        name (str): Human-readable fragment name, e.g. ``"o-phenylene"``.
+        maxlen (int): Maximum length of the result. Defaults to 10.
+
+    Returns:
+        str: ``name`` with all non-alphanumeric characters removed, cut to
+        ``maxlen`` characters.
+    """
     return re.sub(r"[^a-zA-Z0-9]", "", name)[:maxlen]
 
 
 def _embed_and_save_xyz(name: str, smi: str, xyz_path: str) -> bool:
-    """
-    Generate 3-D coordinates with ETKDGv3 + UFF and save as an XYZ file.
-    Returns True on success, False if the molecule could not be embedded.
+    """Builds 3-D coordinates for a molecule and saves them as an XYZ file.
+
+    Coordinates come from RDKit's ETKDGv3 embedding, then a UFF force-field
+    clean-up. Hydrogens are added first.
+
+    Args:
+        name (str): Molecule name. Not used inside the function.
+        smi (str): SMILES string of the molecule.
+        xyz_path (str): Output file path. Missing parent folders are created.
+
+    Returns:
+        bool: True if the file was written. False if the SMILES is invalid or
+        the 3-D embedding failed.
     """
     mol = Chem.MolFromSmiles(smi)
     if mol is None:
         return False
     mol = Chem.AddHs(mol)
     params = AllChem.ETKDGv3()
+    # Fixed seed so the same SMILES always gives the same coordinates.
     params.randomSeed = 0xF00D
+    # Start from random coordinates: the default start often fails to embed
+    # large, flexible molecules like these ligands.
     params.useRandomCoords = True
     if AllChem.EmbedMolecule(mol, params) != 0:
         return False
@@ -58,7 +116,25 @@ def _embed_and_save_xyz(name: str, smi: str, xyz_path: str) -> bool:
 
 
 def _add(smi, name, smiles_list, names_list, seen, xyz_subdir):
-    """Deduplicate, validate, and optionally save XYZ."""
+    """Adds a molecule to the output lists if it is new and valid.
+
+    Skips the molecule if it is already in ``seen``, if RDKit cannot parse
+    it, or if sanitisation fails. Otherwise it appends to ``smiles_list`` and
+    ``names_list`` in place. Nothing in the current code calls this function.
+
+    Args:
+        smi (str): SMILES string of the molecule.
+        name (str): Name of the molecule. Also used as the XYZ file name.
+        smiles_list (list[str]): Output list of SMILES. Changed in place.
+        names_list (list[str]): Output list of names. Changed in place.
+        seen (set[str]): SMILES already added. Changed in place.
+        xyz_subdir (str | None): Folder for the XYZ file. If None, no XYZ
+            file is written.
+
+    Raises:
+        TypeError: When ``xyz_subdir`` is not None, because
+            ``_embed_and_save_xyz`` is called with 2 arguments but needs 3.
+    """
     if smi in seen:
         return
     mol = Chem.MolFromSmiles(smi)
@@ -73,11 +149,44 @@ def _add(smi, name, smiles_list, names_list, seen, xyz_subdir):
     names_list.append(name)
     if xyz_subdir is not None:
         xyz_path = os.path.join(xyz_subdir, f"{name}.xyz")
+        # NOTE: the `name` argument is missing here, so this call raises TypeError.
         ok = _embed_and_save_xyz(smi, xyz_path)
         if not ok:
             print(f"  [XYZ skip] embedding failed: {name}")
 
+# ---------------------------------------------------------------------------
+# Parallel workers
+#
+# Each worker builds every molecule of one ligand category for one fixed
+# first fragment (index ``j`` or ``k1``). ``generate_nhc_smiles`` runs one
+# worker per first fragment in parallel and joins the results.
+#
+# All workers return ``(smiles, names)``: two lists of equal length.
+# The names encode which fragments were used, e.g. ``_W0_isopropyl`` means
+# wingtip 0, ``_B1_...`` backbone 1, ``_L0_...`` linker 0 and ``_RW1_...``
+# right wingtip 1.
+#
+# The XYZ export inside the workers is commented out. The workers still
+# create the empty category folder under ``xyz_dir`` (the unused ``sd``).
+# ---------------------------------------------------------------------------
+
 def _monodentate_worker(j, wingtips, right_wingtips, backbones, xyz_dir):
+    """Builds monodentate ligands: wingtip + backbone + right wingtip.
+
+    Unlike the other workers, this one removes duplicate SMILES.
+
+    Args:
+        j (int): Index of the left wingtip in ``wingtips``.
+        wingtips (list[tuple[str, str]]): Left wingtips as (SMILES, name).
+        right_wingtips (list[tuple[str, str]]): Right wingtips as
+            (SMILES with ``[*]``, name).
+        backbones (list[tuple[str, str]]): Carbene backbones as (SMILES, name).
+        xyz_dir (str | None): Root folder for XYZ files. If not None, the
+            ``monodentate`` subfolder is created.
+
+    Returns:
+        tuple[list[str], list[str]]: The SMILES strings and their names.
+    """
     local_smiles = []
     local_names = []
     seen = set()
@@ -115,6 +224,26 @@ def _monodentate_worker(j, wingtips, right_wingtips, backbones, xyz_dir):
     return local_smiles, local_names
 
 def _bidentate_worker(j, wingtips, right_wingtips, backbones, linkers, xyz_dir):
+    """Builds bidentate ligands: wingtip + backbone + linker + backbone + right wingtip.
+
+    These ligands have two carbene centres, one in each backbone. The name
+    starts with ``bi_Bsym`` if both backbones are the same, else ``bi_Basym``.
+    Duplicates are not removed.
+
+    Args:
+        j (int): Index of the left wingtip in ``wingtips``.
+        wingtips (list[tuple[str, str]]): Left wingtips as (SMILES, name).
+        right_wingtips (list[tuple[str, str]]): Right wingtips as
+            (SMILES with ``[*]``, name).
+        backbones (list[tuple[str, str]]): Carbene backbones as (SMILES, name).
+        linkers (list[tuple[str, str]]): Linkers between the two backbones as
+            (SMILES, name).
+        xyz_dir (str | None): Root folder for XYZ files. If not None, the
+            ``bidentate`` subfolder is created.
+
+    Returns:
+        tuple[list[str], list[str]]: The SMILES strings and their names.
+    """
     local_smiles = []
     local_names = []
 
@@ -155,6 +284,19 @@ def _bidentate_worker(j, wingtips, right_wingtips, backbones, linkers, xyz_dir):
     return local_smiles, local_names
 
 def _ww_worker(j, wingtips, right_wingtips, xyz_dir):
+    """Builds wingtip + right wingtip combinations (no backbone).
+
+    Args:
+        j (int): Index of the left wingtip in ``wingtips``.
+        wingtips (list[tuple[str, str]]): Left wingtips as (SMILES, name).
+        right_wingtips (list[tuple[str, str]]): Right wingtips as
+            (SMILES with ``[*]``, name).
+        xyz_dir (str | None): Root folder for XYZ files. If not None, the
+            ``comb_WW`` subfolder is created.
+
+    Returns:
+        tuple[list[str], list[str]]: The SMILES strings and their names.
+    """
     local_smiles = []
     local_names = []
 
@@ -180,6 +322,20 @@ def _ww_worker(j, wingtips, right_wingtips, xyz_dir):
     return local_smiles, local_names
 
 def _wlw_worker(j, wingtips, right_wingtips, linkers, xyz_dir):
+    """Builds wingtip + linker + right wingtip combinations (no backbone).
+
+    Args:
+        j (int): Index of the left wingtip in ``wingtips``.
+        wingtips (list[tuple[str, str]]): Left wingtips as (SMILES, name).
+        right_wingtips (list[tuple[str, str]]): Right wingtips as
+            (SMILES with ``[*]``, name).
+        linkers (list[tuple[str, str]]): Linkers as (SMILES, name).
+        xyz_dir (str | None): Root folder for XYZ files. If not None, the
+            ``comb_WLW`` subfolder is created.
+
+    Returns:
+        tuple[list[str], list[str]]: The SMILES strings and their names.
+    """
     local_smiles = []
     local_names = []
 
@@ -208,6 +364,19 @@ def _wlw_worker(j, wingtips, right_wingtips, linkers, xyz_dir):
     return local_smiles, local_names
 
 def _wbl_worker(j, wingtips, backbones, linkers, xyz_dir):
+    """Builds wingtip + backbone + linker combinations.
+
+    Args:
+        j (int): Index of the wingtip in ``wingtips``.
+        wingtips (list[tuple[str, str]]): Wingtips as (SMILES, name).
+        backbones (list[tuple[str, str]]): Carbene backbones as (SMILES, name).
+        linkers (list[tuple[str, str]]): Linkers as (SMILES, name).
+        xyz_dir (str | None): Root folder for XYZ files. If not None, the
+            ``comb_WBL`` subfolder is created.
+
+    Returns:
+        tuple[list[str], list[str]]: The SMILES strings and their names.
+    """
     local_smiles = []
     local_names = []
 
@@ -240,6 +409,19 @@ def _wbl_worker(j, wingtips, backbones, linkers, xyz_dir):
     return local_smiles, local_names
 
 def _wblb_worker(j, wingtips, backbones, linkers, xyz_dir):
+    """Builds wingtip + backbone + linker + backbone combinations.
+
+    Args:
+        j (int): Index of the wingtip in ``wingtips``.
+        wingtips (list[tuple[str, str]]): Wingtips as (SMILES, name).
+        backbones (list[tuple[str, str]]): Carbene backbones as (SMILES, name).
+        linkers (list[tuple[str, str]]): Linkers as (SMILES, name).
+        xyz_dir (str | None): Root folder for XYZ files. If not None, the
+            ``comb_WBLB`` subfolder is created.
+
+    Returns:
+        tuple[list[str], list[str]]: The SMILES strings and their names.
+    """
     local_smiles = []
     local_names = []
 
@@ -274,6 +456,18 @@ def _wblb_worker(j, wingtips, backbones, linkers, xyz_dir):
     return local_smiles, local_names
 
 def _blb_worker(k1, backbones, linkers, xyz_dir):
+    """Builds backbone + linker + backbone combinations (no wingtips).
+
+    Args:
+        k1 (int): Index of the first backbone in ``backbones``.
+        backbones (list[tuple[str, str]]): Carbene backbones as (SMILES, name).
+        linkers (list[tuple[str, str]]): Linkers as (SMILES, name).
+        xyz_dir (str | None): Root folder for XYZ files. If not None, the
+            ``comb_BLB`` subfolder is created.
+
+    Returns:
+        tuple[list[str], list[str]]: The SMILES strings and their names.
+    """
     local_smiles = []
     local_names = []
 
@@ -306,6 +500,26 @@ def _blb_worker(k1, backbones, linkers, xyz_dir):
     return local_smiles, local_names
 
 def generate_nhc_smiles(xyz_dir: str = None, cores=24):
+    """Builds the NHC ligand dataset as SMILES strings.
+
+    Only the bidentate category is built now. The other six categories
+    (monodentate, WW, WLW, WBL, WBLB, BLB) are commented out below.
+
+    The SMILES are not checked with RDKit here, and duplicates are not
+    removed. Invalid molecules are dropped later by ``smiles_to_selfies_list``.
+
+    Args:
+        xyz_dir (str | None): Root folder for XYZ files. Each worker creates
+            its category subfolder here, but no XYZ files are written now.
+            Defaults to None (no folders).
+        cores (int): Number of parallel worker processes. Defaults to 24.
+
+    Returns:
+        tuple[list[str], list[str]]: The SMILES strings and their names, in
+        the same order.
+    """
+    # TODO: explain why only the bidentate category is enabled and the
+    # other categories are commented out.
 
     all_smiles, all_names = [], []
 
@@ -324,6 +538,8 @@ def generate_nhc_smiles(xyz_dir: str = None, cores=24):
     # -------------------------
     # 2. Bidentate
     # -------------------------
+    # "loky" runs workers as separate processes, not threads, so the
+    # CPU-heavy RDKit work is not held back by Python's GIL.
     results = Parallel(n_jobs=cores, backend="loky")(
         delayed(_bidentate_worker)(
             j, wingtips, right_wingtips, backbones, linkers, xyz_dir
@@ -401,24 +617,53 @@ def generate_nhc_smiles(xyz_dir: str = None, cores=24):
 import selfies as sf
 
 def _smiles_chunk_to_selfies(chunk):
+    """Converts a list of SMILES to SELFIES and drops the ones that fail.
+
+    Args:
+        chunk (list[str]): SMILES strings.
+
+    Returns:
+        tuple[list[str], list[str]]: ``(valid_smiles, selfies_out)``. Both
+        lists have the same length. Item i of one matches item i of the other.
+    """
     valid_smiles = []
     selfies_out = []
 
     for smi in chunk:
         try:
+            # strict=True raises an error for SMILES that break SELFIES
+            # bonding rules, so those molecules are dropped, not silently changed.
             selfies_out.append(sf.encoder(smi, strict=True))
             valid_smiles.append(smi)
         except Exception:
-            # avoid printing inside workers (slow + messy)
+            # Printing from worker processes is slow and the output gets mixed up.
             pass
 
     return valid_smiles, selfies_out
 
 def smiles_to_selfies_list(smiles_list, cores=24):
+    """Converts SMILES to SELFIES in parallel and drops the ones that fail.
+
+    Args:
+        smiles_list (list[str]): SMILES strings.
+        cores (int): Number of parallel worker processes. Defaults to 24.
+
+    Returns:
+        tuple[list[str], list[str]]: ``(valid_smiles, selfies_list)``. Only
+        molecules that converted are kept, in their original order. Item i of
+        one list matches item i of the other.
+
+    Why:
+        The SMILES are sent to workers in about ``cores`` chunks instead of one
+        at a time. One task per molecule would spend more time on process
+        overhead than on the conversion.
+    """
     if not smiles_list:
         return [], []
 
     def _chunk_list(lst, n_chunks):
+        # max(1, ...) avoids a chunk size of 0 when there are fewer items
+        # than chunks. Integer division can give a few more than n_chunks chunks.
         k = max(1, len(lst) // n_chunks)
         return [lst[i:i + k] for i in range(0, len(lst), k)]
 
@@ -439,7 +684,21 @@ def smiles_to_selfies_list(smiles_list, cores=24):
     return valid_smiles, selfies_list
 
 def build_padded_tensor(nhc_one_hot, device=None):
+    """Stacks per-molecule one-hot matrices into one zero-padded tensor.
 
+    Args:
+        nhc_one_hot (list[np.ndarray]): One matrix per molecule, shape
+            (V, T_i), where V is the vocabulary size and T_i the molecule's
+            token count. This is the output of ``tokenizer.encode_selfies``.
+        device (torch.device | str | None): Device to move the tensor to.
+            Defaults to None (stay on CPU).
+
+    Returns:
+        tuple[torch.Tensor, int]: ``(tensor, max_seq_len)``.
+            * tensor: float32, shape (N, T, V), where T = ``max_seq_len``.
+              Positions after a molecule's end are all zeros.
+            * max_seq_len: Length of the longest molecule, T.
+    """
     max_seq_len = max(mat.shape[1] for mat in nhc_one_hot)
 
     padded = np.zeros(
@@ -449,6 +708,7 @@ def build_padded_tensor(nhc_one_hot, device=None):
 
     for i, mat in enumerate(nhc_one_hot):
         seq_len = mat.shape[1]
+        # Transpose (V, T_i) -> (T_i, V): the model expects position before vocabulary.
         padded[i, :seq_len, :] = mat.T
 
     tensor = torch.from_numpy(padded)
@@ -460,20 +720,50 @@ def build_padded_tensor(nhc_one_hot, device=None):
 
 
 def build_index_tensor(nhc_one_hot):
+    """Turns per-molecule one-hot matrices into one padded tensor of token indices.
+
+    Args:
+        nhc_one_hot (list[np.ndarray]): One matrix per molecule, shape
+            (V, T_i), as in ``build_padded_tensor``.
+
+    Returns:
+        tuple[torch.Tensor, int]: ``(idx, max_seq_len)``.
+            * idx: int16, shape (N, T). Each value is a token index. Padding
+              positions hold the value V (one past the last real token).
+            * max_seq_len: Length of the longest molecule, T.
+
+    Why:
+        Storing indices instead of one-hot vectors uses far less memory.
+        ``train.to_one_hot`` expands each batch to one-hot on the GPU, and it
+        turns the padding value V into an all-zero row.
+    """
     vocab_size = nhc_one_hot[0].shape[0]
     max_seq_len = max(mat.shape[1] for mat in nhc_one_hot)
-    idx = np.full((len(nhc_one_hot), max_seq_len), vocab_size, dtype=np.int16)  # vocab_size = padding
+    # int16 keeps the tensor small; it holds token indices up to 32767.
+    idx = np.full((len(nhc_one_hot), max_seq_len), vocab_size, dtype=np.int16)
     for i, mat in enumerate(nhc_one_hot):
-        idx[i, :mat.shape[1]] = mat.argmax(axis=0)   # one-hot column -> token number
+        idx[i, :mat.shape[1]] = mat.argmax(axis=0)
     return torch.from_numpy(idx), max_seq_len
 
 def split_indices(n, train_ratio=0.8, val_ratio=0.1, seed=None):
-    """Return (train_idx, val_idx, test_idx) as index lists for `n` molecules.
+    """Randomly splits the numbers 0..n-1 into train, validation and test indices.
 
-    Uses the same deterministic permutation as ``train_val_test_split`` so the
-    indices returned here point to exactly the same train/val/test molecules.
-    Handy when you need to map a subset (e.g. the validation molecules) back to
-    positions in the full `nhc_smiles` / `all_latent_mu` arrays.
+    ``train_val_test_split`` uses this function, so with the same ``seed``
+    both give the same molecules in each set. Use this function when you need
+    to map a subset (e.g. the validation molecules) back to positions in the
+    full ``nhc_smiles`` or ``all_latent_mu`` arrays.
+
+    Args:
+        n (int): Number of molecules.
+        train_ratio (float): Share of molecules for training. Defaults to 0.8.
+        val_ratio (float): Share of molecules for validation. Defaults to 0.1.
+            The rest goes to the test set.
+        seed (int | None): Random seed. With a seed, the split is the same on
+            every run. Without one, it depends on the global torch RNG.
+
+    Returns:
+        tuple[list[int], list[int], list[int]]: ``(train_idx, val_idx,
+        test_idx)``. The train and validation sets each get at least one index.
     """
     if seed is not None:
         # Independent generator so the split is identical regardless of global RNG state.
@@ -493,6 +783,20 @@ def split_indices(n, train_ratio=0.8, val_ratio=0.1, seed=None):
 
 
 def train_val_test_split(data, train_ratio=0.8, val_ratio=0.1, seed=None):
+    """Randomly splits a data tensor into train, validation and test parts.
+
+    Args:
+        data (torch.Tensor): Dataset with molecules along the first axis,
+            e.g. the (N, T) index tensor.
+        train_ratio (float): Share of molecules for training. Defaults to 0.8.
+        val_ratio (float): Share of molecules for validation. Defaults to 0.1.
+        seed (int | None): Random seed, passed to ``split_indices``.
+
+    Returns:
+        tuple[torch.Tensor, torch.Tensor, torch.Tensor]: ``(train, valid,
+        test)``. Each keeps the shape of ``data`` except the first axis.
+    """
+    # TODO: explain why the CUDA cache is emptied here.
     torch.cuda.empty_cache()
     train_idx, val_idx, test_idx = split_indices(
         data.size(0), train_ratio, val_ratio, seed
@@ -500,17 +804,57 @@ def train_val_test_split(data, train_ratio=0.8, val_ratio=0.1, seed=None):
     return data[train_idx], data[val_idx], data[test_idx]
 
 class NHCDataset(Dataset):
+    """Minimal PyTorch Dataset that wraps a list of encoded molecules.
+
+    The current pipeline (``vae.py``) does not use it. It passes tensors to
+    ``DataLoader`` directly.
+
+    Attributes:
+        data (Sequence): The wrapped molecules.
+    """
+
     def __init__(self, one_hot_list):
+        """Stores the molecules.
+
+        Args:
+            one_hot_list (Sequence): Encoded molecules, e.g. a list of one-hot
+                matrices or a tensor.
+        """
         self.data = one_hot_list
 
     def __len__(self):
+        """Returns the number of molecules.
+
+        Returns:
+            int: Number of molecules.
+        """
         return len(self.data)
 
     def __getitem__(self, idx):
+        """Returns one molecule.
+
+        Args:
+            idx (int): Position of the molecule.
+
+        Returns:
+            Any: The item at ``idx`` in ``data``, unchanged.
+        """
         return self.data[idx]
 
 
 def train_val_split_indices(n, split_ratio=0.5):
+    """Randomly splits the numbers 0..n-1 into train and validation indices.
+
+    This is an older two-way split. The current code uses ``split_indices``.
+    There is no seed argument, so the split depends on the global torch RNG.
+
+    Args:
+        n (int): Number of molecules.
+        split_ratio (float): Share of molecules for training. Defaults to 0.5.
+
+    Returns:
+        tuple[list[int], list[int]]: ``(train_idx, val_idx)``.
+    """
     perm = torch.randperm(n).tolist()
 
     split = int(n * split_ratio)
