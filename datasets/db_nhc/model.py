@@ -23,31 +23,6 @@ Shape symbols used in the docstrings:
     L: latent dimension.
 """
 
-"""Encoder and decoder networks for the SELFIES Variational Autoencoder (VAE).
-
-This file defines the two halves of the VAE:
-
-* ``VAEEncoder`` turns a one-hot SELFIES molecule into a point in latent space.
-* ``VAEDecoder`` turns a point in latent space back into token logits.
-
-This file only defines the networks. The loss (ELBO), the training loop and
-checkpoint saving live in other files.
-
-Used by:
-    * ``train.py``: imports both classes. ``build_vae`` creates them with sizes
-      from ``config.py``, and ``train`` trains them.
-    * ``vae.py``: the main pipeline. It builds the models through
-      ``train.build_vae``.
-    * ``bo.py`` and ``evaluate.py``: call trained encoder and decoder objects
-      to embed molecules and decode latent points.
-
-Shape symbols used in the docstrings:
-    B: batch size.
-    T: ``max_seq_len``, the padded SELFIES length in tokens.
-    V: vocabulary size (number of SELFIES symbols).
-    L: latent dimension.
-"""
-
 import torch
 from torch import nn
 
