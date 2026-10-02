@@ -8,7 +8,7 @@ from torch.utils.tensorboard import SummaryWriter
 
 from model import VAEEncoder, VAEDecoder
 from config import (
-    LATENT_DIM, LAYER_1D, LAYER_2D, LAYER_3D,
+    LATENT_DIM, HIDDEN_DIMS,
     GRU_STACK, GRU_NEURONS,
     BATCH_SIZE, NUM_EPOCHS, LR_ENC, LR_DEC, KLD_ALPHA,
     MODEL_SAVE_PATH, DEVICE, TENSORBOARD_LOG_DIR,
@@ -74,9 +74,7 @@ def build_vae(in_dim, vocab_size, device=DEVICE, latent_dim=LATENT_DIM):
     """
     encoder = VAEEncoder(
         in_dimension=in_dim,
-        layer_1d=LAYER_1D,
-        layer_2d=LAYER_2D,
-        layer_3d=LAYER_3D,
+        hidden_dims=HIDDEN_DIMS,
         latent_dimension=latent_dim,
     ).to(device)
 

@@ -18,9 +18,9 @@ See ``README.md`` at the repo root for which files use these classes.
 
 Shape symbols used in the docstrings:
 
-* B : batch size.
-* T : ``max_seq_len``, the padded sequence length in tokens.
-* V : vocabulary size (number of distinct tokens).
+* batch_size : batch size.
+* max_seq_len : the padded sequence length in tokens.
+* vocabulary_size : vocabulary size (number of distinct tokens).
 * L : latent dimension.
 """
 
@@ -42,22 +42,17 @@ class VAEEncoder(nn.Module):
         # TODO:any number of layers should be supported
         self,
         in_dimension: int,
-        layer_1d: int,
-        layer_2d: int,
-        layer_3d: int,
+        hidden_dims: list[int],
         latent_dimension: int,
         bias: bool = True,
     ):
         """Parameters
         ----------
         in_dimension : int
-            Size of the flattened one-hot input, T * V.
-        layer_1d : int
-            Width of the first hidden layer.
-        layer_2d : int
-            Width of the second hidden layer.
-        layer_3d : int
-            Width of the third hidden layer.
+            Size of the flattened one-hot input, max_seq_len * vocabulary_size.
+        hidden_dims : list of int
+            Width of each hidden layer, in order. One Linear + ReLU layer is
+            built per entry, e.g. ``[256, 128, 64]`` gives three layers.
         latent_dimension : int
             Size of the latent space, L.
         bias : bool, optional
@@ -65,18 +60,18 @@ class VAEEncoder(nn.Module):
         super().__init__()
         # TODO: any activation function should be supported
         self.latent_dimension = latent_dimension
-        self.encode_nn = nn.Sequential(
-            nn.Linear(in_dimension, layer_1d, bias=bias),
-            nn.ReLU(),
-            nn.Linear(layer_1d, layer_2d, bias=bias),
-            nn.ReLU(),
-            nn.Linear(layer_2d, layer_3d, bias=bias),
-            nn.ReLU(),
-        )
-        self.encode_mu = nn.Linear(layer_3d, latent_dimension)
+        layers = []
+        prev = in_dimension
+        for width in hidden_dims:
+            layers.append(nn.Linear(prev, width, bias=bias))
+            layers.append(nn.ReLU())
+            prev = width
+        self.encode_nn = nn.Sequential(*layers)
+
+        self.encode_mu = nn.Linear(prev, latent_dimension)
         # Predict log-variance, not variance: any real number is a valid
         # log-variance, so the layer needs no positivity constraint.
-        self.encode_log_var = nn.Linear(layer_3d, latent_dimension)
+        self.encode_log_var = nn.Linear(prev, latent_dimension)
 
     @staticmethod
     def reparameterize(mu: torch.Tensor, log_var: torch.Tensor):
@@ -112,18 +107,18 @@ class VAEEncoder(nn.Module):
         Parameters
         ----------
         x : torch.Tensor
-            Flattened one-hot molecules, float, shape (B, T * V).
+            Flattened one-hot molecules, float, shape (Batch_Size, max_seq_len * vocab_size).
 
         Returns
         -------
         z : torch.Tensor
-            Random sample from the latent Gaussian, shape (B, L). The decoder
+            Random sample from the latent Gaussian, shape (Batch_Size, Latent_Dimension). The decoder
             uses it during training.
         mu : torch.Tensor
-            Mean of the latent Gaussian, shape (B, L). Used as the fixed
+            Mean of the latent Gaussian, shape (Batch_Size, Latent_Dimension). Used as the fixed
             embedding in ``bo.py``, ``evaluate.py`` and the latent plots.
         log_var : torch.Tensor
-            Log-variance of the latent Gaussian, shape (B, L).
+            Log-variance of the latent Gaussian, shape (Batch_Size, Latent_Dimension).
 
         Notes
         -----
@@ -159,7 +154,7 @@ class VAEDecoder(nn.Module):
         hidden_size : int
             Hidden size of each GRU layer.
         out_dimension : int
-            Number of logits per time step. Set it to the vocabulary size, V.
+            Number of logits per time step. Set it to ``vocabulary_size``.
         """
         super().__init__()
         self.latent_dimension = latent_dimension
@@ -198,22 +193,22 @@ class VAEDecoder(nn.Module):
         Parameters
         ----------
         z : torch.Tensor
-            Latent points, shape (B, L).
+            Latent points, shape (Batch_Size, Latent_Dimension).
         max_seq_len : int
-            Number of time steps to unroll the GRU, T. The output has this
+            Number of time steps to unroll the GRU. The output has this
             many tokens per sequence.
 
         Returns
         -------
         torch.Tensor
-            Logits for each token in the sequence, shape (B, T, V).
+            Logits for each token in the sequence, shape (batch_size, max_seq_len, vocabulary_size).
         """
         hidden = self.init_hidden(z.size(0))
         z_seq = z.unsqueeze(0).expand(max_seq_len, -1, -1)
         # now z_seq shape is (T, B, L), as required by the GRU.
         l1, hidden = self.decode_RNN(z_seq, hidden)
         out = self.decode_FC(l1)
-        # the final shape is (T, B, V). Transpose to (B, T, V) for consistency with the encoder output.
+        # the final shape is (max_seq_len, batch_size, vocabulary_size). Transpose to (batch_size, max_seq_len, vocabulary_size) for consistency with the encoder output.
         return out.transpose(0, 1)
 
     # TODO: Look up at the hidden to see why it has been used

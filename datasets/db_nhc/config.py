@@ -19,9 +19,9 @@ LATENT_DIM = 16
 # training curve) is saved separately per dimension. Edit this list to change
 # the range.
 LATENT_DIM_SWEEP = [4, 6, 8, 12, 16, 32]
-LAYER_1D = 256
-LAYER_2D = 128
-LAYER_3D = 64
+# Width of each encoder hidden layer, in order. Add or remove entries to
+# change the number of layers.
+HIDDEN_DIMS = [256, 128, 64]
 GRU_STACK = 1
 GRU_NEURONS = 128
 BATCH_SIZE = 256   # increase to 512 if GPU has >16 GB VRAM
