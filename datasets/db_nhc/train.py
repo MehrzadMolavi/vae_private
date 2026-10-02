@@ -82,8 +82,8 @@ def build_vae(in_dim, vocab_size, device=DEVICE, latent_dim=LATENT_DIM):
 
     decoder = VAEDecoder(
         latent_dimension=latent_dim,
-        gru_stack_size=GRU_STACK,
-        gru_neurons_num=GRU_NEURONS,
+        num_layers=GRU_STACK,
+        hidden_size=GRU_NEURONS,
         out_dimension=vocab_size,
     ).to(device)
 
