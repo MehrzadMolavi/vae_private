@@ -8,7 +8,7 @@ from torch.utils.tensorboard import SummaryWriter
 
 from model import VAEEncoder, VAEDecoder
 from config import (
-    LATENT_DIM, HIDDEN_DIMS,
+    LATENT_DIM, HIDDEN_DIMS, ACTIVATION,
     GRU_STACK, GRU_NEURONS,
     BATCH_SIZE, NUM_EPOCHS, LR_ENC, LR_DEC, KLD_ALPHA,
     MODEL_SAVE_PATH, DEVICE, TENSORBOARD_LOG_DIR,
@@ -76,6 +76,7 @@ def build_vae(in_dim, vocab_size, device=DEVICE, latent_dim=LATENT_DIM):
         in_dimension=in_dim,
         hidden_dims=HIDDEN_DIMS,
         latent_dimension=latent_dim,
+        activation=ACTIVATION,
     ).to(device)
 
     decoder = VAEDecoder(
@@ -320,6 +321,7 @@ def save_checkpoint(encoder, decoder, unique_symbols, symbol_to_index, max_seq_l
         "symbol_to_index": symbol_to_index,
         "max_len": max_seq_len,
         "latent_dim": LATENT_DIM,
+        "activation": encoder.activation,
     }
     torch.save(state, path)
     print(f"Model saved to {path}")

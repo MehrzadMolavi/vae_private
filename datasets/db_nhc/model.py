@@ -24,11 +24,19 @@ Shape symbols used in the docstrings:
 * L : latent dimension.
 """
 
-# TODO: Change the wording in a way that every representation can be
-#  applied to.
-
 import torch
 from torch import nn
+
+
+# Activation functions the encoder can use, by the name given in config.py.
+ACTIVATIONS = {
+    "relu": nn.ReLU,
+    "leaky_relu": nn.LeakyReLU,
+    "elu": nn.ELU,
+    "gelu": nn.GELU,
+    "silu": nn.SiLU,
+    "tanh": nn.Tanh,
+}
 
 
 class VAEEncoder(nn.Module):
@@ -36,14 +44,15 @@ class VAEEncoder(nn.Module):
 
     The encoder does not return one fixed point. It predicts a Gaussian
     distribution in latent space (a mean and a log-variance for each latent
-    dimension) and then draws a sample from it."""
+    dimension) and then draws a sample from it. Each hidden layer is a Linear
+    layer followed by the activation function named by ``activation``."""
 
     def __init__(
-        # TODO:any number of layers should be supported
         self,
         in_dimension: int,
         hidden_dims: list[int],
         latent_dimension: int,
+        activation: str = "relu",
         bias: bool = True,
     ):
         """Parameters
@@ -51,20 +60,37 @@ class VAEEncoder(nn.Module):
         in_dimension : int
             Size of the flattened one-hot input, max_seq_len * vocabulary_size.
         hidden_dims : list of int
-            Width of each hidden layer, in order. One Linear + ReLU layer is
-            built per entry, e.g. ``[256, 128, 64]`` gives three layers.
+            Width of each hidden layer, in order. One Linear + activation
+            layer is built per entry, e.g. ``[256, 128, 64]`` gives three
+            layers.
         latent_dimension : int
             Size of the latent space, L.
+        activation : str, optional
+            Name of the activation function used after each hidden Linear
+            layer. One of ``"relu"``, ``"leaky_relu"``, ``"elu"``,
+            ``"gelu"``, ``"silu"``, ``"tanh"`` (the keys of ``ACTIVATIONS``).
+            Default is ``"relu"``.
         bias : bool, optional
-            Whether the hidden Linear layers use a bias term. Default is True."""
+            Whether the hidden Linear layers use a bias term. Default is True.
+
+        Raises
+        ------
+        ValueError
+            If ``activation`` is not a key of ``ACTIVATIONS``."""
         super().__init__()
-        # TODO: any activation function should be supported
+        if activation not in ACTIVATIONS:
+            raise ValueError(
+                f"Unknown activation {activation!r}. "
+                f"Choose one of: {', '.join(ACTIVATIONS)}."
+            )
         self.latent_dimension = latent_dimension
+        # Kept so save_checkpoint can store it; it is not in the state_dict.
+        self.activation = activation
         layers = []
         prev = in_dimension
         for width in hidden_dims:
             layers.append(nn.Linear(prev, width, bias=bias))
-            layers.append(nn.ReLU())
+            layers.append(ACTIVATIONS[activation]())
             prev = width
         self.encode_nn = nn.Sequential(*layers)
 
