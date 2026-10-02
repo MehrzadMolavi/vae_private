@@ -36,34 +36,7 @@ class VAEEncoder(nn.Module):
 
     The encoder does not return one fixed point. It predicts a Gaussian
     distribution in latent space (a mean and a log-variance for each latent
-    dimension) and then draws a sample from it.
-
-    Parameters
-    ----------
-    in_dimension : int
-        Size of the flattened one-hot input, T * V.
-    layer_1d : int
-        Width of the first hidden layer.
-    layer_2d : int
-        Width of the second hidden layer.
-    layer_3d : int
-        Width of the third hidden layer.
-    latent_dimension : int
-        Size of the latent space, L.
-    bias : bool, optional
-        Whether the hidden Linear layers use a bias term. Default is True.
-
-    Attributes
-    ----------
-    latent_dimension : int
-        Size of the latent space, L.
-    encode_nn : nn.Sequential
-        Three Linear + ReLU layers that build the hidden features.
-    encode_mu : nn.Linear
-        Predicts the mean of the latent Gaussian.
-    encode_log_var : nn.Linear
-        Predicts the log-variance of the latent Gaussian.
-    """
+    dimension) and then draws a sample from it."""
 
     def __init__(
         # TODO:any number of layers should be supported
@@ -75,6 +48,20 @@ class VAEEncoder(nn.Module):
         latent_dimension: int,
         bias: bool = True,
     ):
+        """Parameters
+        ----------
+        in_dimension : int
+            Size of the flattened one-hot input, T * V.
+        layer_1d : int
+            Width of the first hidden layer.
+        layer_2d : int
+            Width of the second hidden layer.
+        layer_3d : int
+            Width of the third hidden layer.
+        latent_dimension : int
+            Size of the latent space, L.
+        bias : bool, optional
+            Whether the hidden Linear layers use a bias term. Default is True."""
         super().__init__()
         # TODO: any activation function should be supported
         self.latent_dimension = latent_dimension
@@ -97,15 +84,15 @@ class VAEEncoder(nn.Module):
 
         Parameters
         ----------
-        mu : torch.Tensor
-            Latent means, shape (B, L).
-        log_var : torch.Tensor
-            Latent log-variances, shape (B, L).
+        mu : torch.Tensor shape (Batch_Size, Latent_Dimension)
+            Latent means.
+        log_var : torch.Tensor shape (Batch_Size, Latent_Dimension)
+            Latent log-variances.
 
         Returns
         -------
         torch.Tensor
-            Sample ``z = mu + eps * std``, shape (B, L), where ``eps`` is
+            Sample ``z = mu + eps * std``, shape (Batch_Size, Latent_Dimension), where ``eps`` is
             standard normal noise.
 
         Notes
@@ -136,8 +123,7 @@ class VAEEncoder(nn.Module):
             Mean of the latent Gaussian, shape (B, L). Used as the fixed
             embedding in ``bo.py``, ``evaluate.py`` and the latent plots.
         log_var : torch.Tensor
-            Log-variance of the latent Gaussian, shape (B, L). The KL term of
-            the loss needs it.
+            Log-variance of the latent Gaussian, shape (B, L).
 
         Notes
         -----
@@ -154,48 +140,39 @@ class VAEDecoder(nn.Module):
     """GRU decoder that maps a latent point to per-token logits.
 
     The same latent vector ``z`` is the GRU input at every time step. The
-    decoder does not feed its own predicted tokens back in.
-
-    Parameters
-    ----------
-    latent_dimension : int
-        Size of the latent space, L. This is also the GRU input size.
-    gru_stack_size : int
-        Number of stacked GRU layers.
-    gru_neurons_num : int
-        Hidden size of each GRU layer.
-    out_dimension : int
-        Number of logits per time step. Set it to the vocabulary size, V.
-
-    Attributes
-    ----------
-    latent_dimension : int
-        Size of the latent space, L.
-    gru_stack_size : int
-        Number of stacked GRU layers.
-    gru_neurons_num : int
-        Hidden size of each GRU layer.
-    decode_RNN : nn.GRU
-        The recurrent network.
-    decode_FC : nn.Linear
-        Maps each GRU output to V vocabulary logits.
-    """
+    decoder does not feed its own predicted tokens back in."""
 
     def __init__(
-        self, latent_dimension: int, gru_stack_size: int, gru_neurons_num: int, out_dimension: int
+        self,
+        latent_dimension: int,
+        num_layers: int,
+        hidden_size: int,
+        out_dimension: int,
     ):
+        """
+        Parameters
+        ----------
+        latent_dimension : int
+            Size of the latent space, L. This is also the GRU input size.
+        num_layers : int
+            Number of stacked GRU layers.
+        hidden_size : int
+            Hidden size of each GRU layer.
+        out_dimension : int
+            Number of logits per time step. Set it to the vocabulary size, V.
+        """
         super().__init__()
         self.latent_dimension = latent_dimension
-        self.gru_stack_size = gru_stack_size
-        self.gru_neurons_num = gru_neurons_num
+        self.gru_stack_size = num_layers
+        self.gru_neurons_num = hidden_size
         # batch_first=False means the GRU reads input as (T, B, L).
         self.decode_RNN = nn.GRU(
             input_size=latent_dimension,
-            hidden_size=gru_neurons_num,
-            num_layers=gru_stack_size,
+            hidden_size=hidden_size,
+            num_layers=num_layers,
             batch_first=False,
         )
-        self.decode_FC = nn.Linear(gru_neurons_num, out_dimension)
+        self.decode_FC = nn.Linear(hidden_size, out_dimension)
 
     def init_hidden(self, batch_size: int = 1):
         """Create an all-zero starting hidden state for the GRU.
@@ -216,7 +193,7 @@ class VAEDecoder(nn.Module):
         return w.new_zeros(self.gru_stack_size, batch_size, self.gru_neurons_num)
 
     def forward(self, z: torch.Tensor, max_seq_len: int):
-        """Decode a batch of latent points into per-token logits.
+        """Decode a batch of latent points into token scores.
 
         Parameters
         ----------
