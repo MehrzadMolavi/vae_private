@@ -798,6 +798,24 @@ def smiles_to_selfies_list(smiles_list: list[str], cores: int = 24):
         return [], []
 
     def _chunk_list(lst, n_chunks):
+        """
+        Split a list into approximately equal-sized chunks.
+
+        Parameters
+        ----------
+        lst : list
+            The list of items to be divided into chunks.
+        n_chunks : int
+            The desired number of chunks. The actual number of chunks may be
+            slightly greater than this value due to integer division.
+
+        Returns
+        -------
+        list of list
+            A list containing the chunks of the input list. Each chunk contains
+            approximately ``len(lst) // n_chunks`` items. The final chunk may
+            contain fewer items.
+        """
         # max(1, ...) avoids a chunk size of 0 when there are fewer items
         # than chunks. Integer division can give a few more than n_chunks chunks.
         # max(1, ...) avoids a chunk size of 0 when there are fewer items
