@@ -93,15 +93,12 @@ def decode_latent_to_selfies(z_vector, decoder, max_seq_len, symbol_to_index, de
         z_t = (
             torch.tensor(z_vector, dtype=torch.float)
             .unsqueeze(0)
-            .unsqueeze(0)
             .to(device)
         )
-        hidden = decoder.init_hidden(batch_size=1)
-        tokens = []
-        for _ in range(max_seq_len):
-            out_t, hidden = decoder(z_t, hidden)
-            token_idx = out_t[0, 0].argmax().item()
-            tokens.append(token_idx)
+        if hasattr(decoder, "max_seq_len"):
+            decoder.max_seq_len = max_seq_len
+        logits = decoder(z_t)
+        tokens = logits[0].argmax(dim=1).tolist()
 
     selfies_str = "".join(
         idx_to_symbol.get(t, "")

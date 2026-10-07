@@ -1,0 +1,240 @@
+"""Base classes for autoencoder architectures."""
+
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
+
+import torch
+from torch import nn
+
+
+__all__ = [
+    "EncoderOutput",
+    "AutoencoderOutput",
+    "BaseEncoder",
+    "BaseDecoder",
+    "BaseAutoencoder",
+]
+
+
+@dataclass
+class EncoderOutput:
+    """Latent-space output produced by an encoder.
+
+    Parameters
+    ----------
+    batch_z
+        Latent vector shaped ``(size_b, size_z)``.
+    embedding
+        Stable vector used for downstream tasks such as Bayesian optimization,
+        shaped ``(size_b, size_z)``.
+        For a VAE this is usually ``mu``; for a deterministic autoencoder this
+        can be the same tensor as ``batch_z``.
+    aux
+        Architecture-specific tensors, e.g. ``mu`` and ``log_var`` for a VAE.
+    """
+
+    batch_z: torch.Tensor
+    embedding: torch.Tensor | None = None
+    aux: dict[str, torch.Tensor] = field(default_factory=dict)
+
+    def __post_init__(self):
+        # If the embedding is not provided, default to using batch_z as the embedding.
+        if self.embedding is None:
+            self.embedding = self.batch_z
+
+
+@dataclass
+class AutoencoderOutput:
+    """Standard output returned by an autoencoder forward pass.
+
+    Parameters
+    ----------
+    logits
+        Raw decoder scores for each output token position, usually shaped
+        ``(size_b, size_s, size_v)``.
+    z
+        Latent sample or deterministic latent vector used by the decoder,
+        shaped ``(size_b, size_z)``.
+    embedding
+        Stable vector for downstream tasks such as Bayesian optimization,
+        shaped ``(size_b, size_z)``. For a VAE this is usually ``mu``; for
+        a deterministic autoencoder this can be the same tensor as ``z``.
+    aux
+        Architecture-specific tensors needed by losses or diagnostics, e.g.
+        ``mu`` and ``log_var`` for a VAE.
+    """
+
+    logits: torch.Tensor
+    z: torch.Tensor
+    embedding: torch.Tensor
+    aux: dict[str, torch.Tensor] = field(default_factory=dict)
+
+    @property
+    def reconstruction_logits(self) -> torch.Tensor:
+        """Alias for code that prefers an explicit reconstruction name."""
+        return self.logits
+
+    @property
+    def representation(self) -> torch.Tensor:
+        """Backward-compatible alias for ``embedding``."""
+        return self.embedding
+
+
+class BaseEncoder(nn.Module, ABC):
+    """Base class for encoders that produce latent embeddings."""
+
+    encoder_name = "base_encoder"
+
+    @abstractmethod
+    def forward(self, batch_x: torch.Tensor) -> EncoderOutput:
+        """Encode an input batch into latent-space tensors.
+
+        Parameters
+        ----------
+        batch_x
+            Batch of input features shaped ``(size_b, size_s, size_v)``.
+
+        Returns
+        -------
+        EncoderOutput
+            Latent sample, embedding and optional architecture-specific tensors.
+        """
+        # TODO: discuss the shape of batch_x
+
+    def get_embedding(self, batch_x: torch.Tensor) -> torch.Tensor:
+        """Return the stable latent embedding for downstream models."""
+        return self.forward(batch_x).embedding
+
+
+class BaseDecoder(nn.Module, ABC):
+    """Base class for decoders that reconstruct token logits from latents."""
+
+    decoder_name = "base_decoder"
+
+    def __init__(self, size_s: int | None = None):
+        super().__init__()
+        self.size_s = size_s
+
+    def resolve_max_seq_len(
+        self, target_tokens: torch.Tensor | None = None,
+    ) -> int:
+        """Return the configured sequence length or infer it from target tokens."""
+        if target_tokens is not None:
+            return target_tokens.size(1)
+        if self.size_s is None:
+            raise ValueError(
+                "size_s must be provided when constructing the decoder, "
+                "or target_tokens must be passed to forward."
+            )
+        return self.size_s
+
+    @abstractmethod
+    def forward(
+        self,
+        batch_z: torch.Tensor,
+        target_tokens: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        """Decode latent vectors into per-token logits.
+
+        Parameters
+        ----------
+        batch_z
+            Batch of latent vectors shaped ``(size_b, size_z)``.
+        target_tokens
+            Optional token indices shaped ``(size_b, size_s)``. Decoders can use this to
+            infer output sequence length or for teacher forcing.
+
+        Returns
+        -------
+        torch.Tensor
+            Raw reconstruction logits shaped ``(size_b, size_s, size_v)``.
+        """
+        # TODO: Check the shape of returned output
+
+
+class BaseAutoencoder(nn.Module, ABC):
+    """Base class for autoencoders.
+
+    Subclasses define how inputs are encoded and how latent vectors are
+    decoded. The default ``forward`` method wires those two steps together and
+    returns an ``AutoencoderOutput`` with a stable downstream embedding.
+    """
+
+    architecture_name = "base_autoencoder"
+
+    @abstractmethod
+    def encode(self, x: torch.Tensor) -> EncoderOutput:
+        """Encode an input batch into latent-space tensors.
+
+        Parameters
+        ----------
+        x
+            Input batch in the format expected by the concrete autoencoder.
+
+        Returns
+        -------
+        EncoderOutput
+            Latent sample, stable downstream embedding and optional
+            architecture-specific tensors.
+        """
+
+    @abstractmethod
+    def decode(
+        self,
+        z: torch.Tensor,
+        target_tokens: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        """Decode latent vectors into per-token logits.
+
+        Parameters
+        ----------
+        z
+            Batch of latent vectors shaped ``(size_b, size_z)``.
+        target_tokens
+            Optional token indices shaped ``(size_b, size_s)``. Used by decoders that
+            infer output length or apply teacher forcing.
+
+        Returns
+        -------
+        torch.Tensor
+            Raw reconstruction logits shaped ``(size_b, size_s, size_v)``.
+        """
+
+    def forward(
+        self,
+        x: torch.Tensor,
+        target_tokens: torch.Tensor | None = None,
+    ) -> AutoencoderOutput:
+        """Encode and decode a batch using the standard architecture contract.
+
+        Parameters
+        ----------
+        x
+            Input batch in the format expected by the concrete autoencoder.
+        target_tokens
+            Optional token indices shaped ``(size_b, size_s)``.
+
+        Returns
+        -------
+        AutoencoderOutput
+            Reconstruction logits, latent sample, stable embedding and optional
+            architecture-specific tensors.
+        """
+        # TODO: Discuss whether target_tokens should be kept.
+        encoded = self.encode(x)
+        logits = self.decode(
+            encoded.batch_z,
+            target_tokens=target_tokens,
+        )
+        return AutoencoderOutput(
+            logits=logits,
+            z=encoded.batch_z,
+            embedding=encoded.embedding,
+            aux=encoded.aux,
+        )
+
+    def get_embedding(self, x: torch.Tensor) -> torch.Tensor:
+        """Return the stable latent embedding used by downstream models."""
+        return self.encode(x).embedding

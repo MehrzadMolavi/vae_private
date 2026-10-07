@@ -1,3 +1,15 @@
+# Data-Driven Design of Gold Nanoclusters
+
+## Symbols
+
+* ``size_b``: batch size
+* ``size_s``: max sequence length
+* ``size_v``: vocabulary size
+* ``size_x``: input size, usually ``size_s * size_v`` (is this correct?)
+* ``size_z``: latent size
+* ``size_output``: output size, usually ``size_v`` (is this correct?)
+
+
 ## How model.py is used
 
 `datasets/db_nhc/model.py` defines `VAEEncoder` and `VAEDecoder`. Only

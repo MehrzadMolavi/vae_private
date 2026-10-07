@@ -6,7 +6,7 @@ from torch import nn
 import torch.nn.functional as F
 from torch.utils.tensorboard import SummaryWriter
 
-from autoencoder.model import VAEEncoder, VAEDecoder
+from autoencoder.model import MLPEncoderGRUDecoderVAE, VAEEncoder, VAEDecoder
 from config import (
     LATENT_DIM, HIDDEN_DIMS, ACTIVATION,
     GRU_STACK, GRU_NEURONS,
@@ -66,24 +66,51 @@ def compute_recon_quality(x, x_hat):
     return quality.item()
 
 
-def build_vae(in_dim, vocab_size, device=DEVICE, latent_dim=LATENT_DIM):
+def build_autoencoder(
+    in_dim,
+    vocab_size,
+    max_seq_len=None,
+    device=DEVICE,
+    latent_dim=LATENT_DIM,
+):
+    """Instantiate the current VAE through the shared autoencoder interface."""
+    return MLPEncoderGRUDecoderVAE(
+        size_x=in_dim,
+        layers=HIDDEN_DIMS,
+        size_z=latent_dim,
+        num_layers=GRU_STACK,
+        hidden_size=GRU_NEURONS,
+        size_output=vocab_size,
+        size_s=max_seq_len,
+        activation=ACTIVATION,
+    ).to(device)
+
+
+def build_vae(
+    in_dim,
+    vocab_size,
+    device=DEVICE,
+    latent_dim=LATENT_DIM,
+    max_seq_len=None,
+):
     """Instantiate VAEEncoder and VAEDecoder and move them to device.
 
     ``latent_dim`` defaults to ``config.LATENT_DIM`` (unchanged single-run
     behaviour); the latent-dimension sweep passes a different value per model.
     """
     encoder = VAEEncoder(
-        in_dimension=in_dim,
-        hidden_dims=HIDDEN_DIMS,
-        latent_dimension=latent_dim,
+        size_x=in_dim,
+        layers=HIDDEN_DIMS,
+        size_z=latent_dim,
         activation=ACTIVATION,
     ).to(device)
 
     decoder = VAEDecoder(
-        latent_dimension=latent_dim,
+        size_z=latent_dim,
         num_layers=GRU_STACK,
         hidden_size=GRU_NEURONS,
-        out_dimension=vocab_size,
+        size_output=vocab_size,
+        max_seq_len=max_seq_len,
     ).to(device)
 
     return encoder, decoder
@@ -91,14 +118,9 @@ def build_vae(in_dim, vocab_size, device=DEVICE, latent_dim=LATENT_DIM):
 
 def _run_decoder(decoder, z, max_seq_len, batch_size, device):
     """Run the GRU decoder for all timesteps and return the output tensor."""
-    z_in = z.unsqueeze(0)
-    hidden = decoder.init_hidden(batch_size=batch_size)
-    out = torch.zeros(batch_size, max_seq_len, z.shape[-1] if False else
-                      decoder.decode_FC.out_features, device=device)
-    for t in range(max_seq_len):
-        out_t, hidden = decoder(z_in, hidden)
-        out[:, t, :] = out_t[0]
-    return out
+    if hasattr(decoder, "max_seq_len"):
+        decoder.max_seq_len = max_seq_len
+    return decoder(z)
 
 
 def train(
@@ -111,6 +133,9 @@ def train(
     device=DEVICE,
     log_dir=TENSORBOARD_LOG_DIR
 ):
+
+    if hasattr(decoder, "max_seq_len"):
+        decoder.max_seq_len = max_seq_len
 
     opt_enc = torch.optim.Adam(encoder.parameters(), lr=LR_ENC)
     opt_dec = torch.optim.Adam(decoder.parameters(), lr=LR_DEC)
@@ -148,7 +173,7 @@ def train(
 
             z, mus, log_vars = encoder(inp_flat)
 
-            out_one_hot = decoder(z, max_seq_len)
+            out_one_hot = decoder(z)
             # z_seq = z.unsqueeze(0).expand(max_seq_len, -1, -1)
             # hidden = decoder.init_hidden(batch.size(0))
 
@@ -201,7 +226,7 @@ def train(
 
                     z, mus, log_vars = encoder(inp_flat)
 
-                    out_valid = decoder(z, max_seq_len)
+                    out_valid = decoder(z)
                     # z_in = z.unsqueeze(0)
                     # hidden = decoder.init_hidden(batch_size=batch.size(0))
 
@@ -226,7 +251,7 @@ def train(
 
                     z, mus, log_vars = encoder(inp_flat)
 
-                    out_train = decoder(z, max_seq_len)
+                    out_train = decoder(z)
                     # z_in = z.unsqueeze(0)
                     # hidden = decoder.init_hidden(batch_size=batch.size(0))
 
@@ -285,6 +310,8 @@ def evaluate_test_quality(encoder, decoder, test_loader, max_seq_len, vocab_size
     """
     encoder.eval()
     decoder.eval()
+    if hasattr(decoder, "max_seq_len"):
+        decoder.max_seq_len = max_seq_len
 
     test_quality = 0.0
     test_batches = 0
@@ -297,14 +324,7 @@ def evaluate_test_quality(encoder, decoder, test_loader, max_seq_len, vocab_size
 
             z, mus, log_vars = encoder(inp_flat)
 
-            z_in = z.unsqueeze(0)
-            hidden = decoder.init_hidden(batch_size=batch.size(0))
-
-            out_test = torch.zeros_like(batch, device=device)
-
-            for t in range(max_seq_len):
-                out_t, hidden = decoder(z_in, hidden)
-                out_test[:, t, :] = out_t[0]
+            out_test = decoder(z)
 
             test_quality += compute_recon_quality(batch, out_test)
             test_batches += 1
