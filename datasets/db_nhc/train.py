@@ -6,7 +6,9 @@ from torch import nn
 import torch.nn.functional as F
 from torch.utils.tensorboard import SummaryWriter
 
-from autoencoder.model import MLPEncoderGRUDecoderVAE, VAEEncoder, VAEDecoder
+from autoencoder.decoders import GRUDecoder
+from autoencoder.encoders import GaussianMLPEncoder
+from autoencoder.model import MLPEncoderGRUDecoderVAE
 from config import (
     LATENT_DIM, HIDDEN_DIMS, ACTIVATION,
     GRU_STACK, GRU_NEURONS,
@@ -93,24 +95,24 @@ def build_vae(
     latent_dim=LATENT_DIM,
     max_seq_len=None,
 ):
-    """Instantiate VAEEncoder and VAEDecoder and move them to device.
+    """Instantiate the encoder and decoder used by the separate training loop.
 
     ``latent_dim`` defaults to ``config.LATENT_DIM`` (unchanged single-run
     behaviour); the latent-dimension sweep passes a different value per model.
     """
-    encoder = VAEEncoder(
+    encoder = GaussianMLPEncoder(
         size_x=in_dim,
         layers=HIDDEN_DIMS,
         size_z=latent_dim,
         activation=ACTIVATION,
     ).to(device)
 
-    decoder = VAEDecoder(
+    decoder = GRUDecoder(
         size_z=latent_dim,
         num_layers=GRU_STACK,
         hidden_size=GRU_NEURONS,
         size_output=vocab_size,
-        max_seq_len=max_seq_len,
+        size_s=max_seq_len,
     ).to(device)
 
     return encoder, decoder
@@ -118,8 +120,8 @@ def build_vae(
 
 def _run_decoder(decoder, z, max_seq_len, batch_size, device):
     """Run the GRU decoder for all timesteps and return the output tensor."""
-    if hasattr(decoder, "max_seq_len"):
-        decoder.max_seq_len = max_seq_len
+    if hasattr(decoder, "size_s"):
+        decoder.size_s = max_seq_len
     return decoder(z)
 
 
@@ -134,8 +136,8 @@ def train(
     log_dir=TENSORBOARD_LOG_DIR
 ):
 
-    if hasattr(decoder, "max_seq_len"):
-        decoder.max_seq_len = max_seq_len
+    if hasattr(decoder, "size_s"):
+        decoder.size_s = max_seq_len
 
     opt_enc = torch.optim.Adam(encoder.parameters(), lr=LR_ENC)
     opt_dec = torch.optim.Adam(decoder.parameters(), lr=LR_DEC)
@@ -171,7 +173,10 @@ def train(
             # (B, T, V) -> (B, T*V)
             inp_flat = batch.flatten(start_dim=1)
 
-            z, mus, log_vars = encoder(inp_flat)
+            encoded = encoder(inp_flat)
+            z = encoded.batch_z
+            mus = encoded.embedding
+            log_vars = encoded.aux["log_var"]
 
             out_one_hot = decoder(z)
             # z_seq = z.unsqueeze(0).expand(max_seq_len, -1, -1)
@@ -224,7 +229,10 @@ def train(
                     batch = to_one_hot(batch, vocab_size, device)
                     inp_flat = batch.flatten(start_dim=1)
 
-                    z, mus, log_vars = encoder(inp_flat)
+                    encoded = encoder(inp_flat)
+                    z = encoded.batch_z
+                    mus = encoded.embedding
+                    log_vars = encoded.aux["log_var"]
 
                     out_valid = decoder(z)
                     # z_in = z.unsqueeze(0)
@@ -249,7 +257,10 @@ def train(
                     batch = to_one_hot(batch, vocab_size, device)
                     inp_flat = batch.flatten(start_dim=1)
 
-                    z, mus, log_vars = encoder(inp_flat)
+                    encoded = encoder(inp_flat)
+                    z = encoded.batch_z
+                    mus = encoded.embedding
+                    log_vars = encoded.aux["log_var"]
 
                     out_train = decoder(z)
                     # z_in = z.unsqueeze(0)
@@ -310,8 +321,8 @@ def evaluate_test_quality(encoder, decoder, test_loader, max_seq_len, vocab_size
     """
     encoder.eval()
     decoder.eval()
-    if hasattr(decoder, "max_seq_len"):
-        decoder.max_seq_len = max_seq_len
+    if hasattr(decoder, "size_s"):
+        decoder.size_s = max_seq_len
 
     test_quality = 0.0
     test_batches = 0
@@ -322,7 +333,8 @@ def evaluate_test_quality(encoder, decoder, test_loader, max_seq_len, vocab_size
 
             inp_flat = batch.flatten(start_dim=1)
 
-            z, mus, log_vars = encoder(inp_flat)
+            encoded = encoder(inp_flat)
+            z = encoded.batch_z
 
             out_test = decoder(z)
 

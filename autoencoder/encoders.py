@@ -11,7 +11,6 @@ from autoencoder.base import BaseEncoder, EncoderOutput
 __all__ = [
     "ACTIVATIONS",
     "GaussianMLPEncoder",
-    "VAEEncoder",
 ]
 
 
