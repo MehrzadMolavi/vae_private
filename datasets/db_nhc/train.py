@@ -6,7 +6,7 @@ from torch import nn
 import torch.nn.functional as F
 from torch.utils.tensorboard import SummaryWriter
 
-from model import VAEEncoder, VAEDecoder
+from autoencoder.model import VAEEncoder, VAEDecoder
 from config import (
     LATENT_DIM, HIDDEN_DIMS, ACTIVATION,
     GRU_STACK, GRU_NEURONS,
