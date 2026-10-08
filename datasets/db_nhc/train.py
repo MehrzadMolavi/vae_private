@@ -8,7 +8,7 @@ from torch.utils.tensorboard import SummaryWriter
 
 from autoencoder.decoders import GRUDecoder
 from autoencoder.encoders import GaussianMLPEncoder
-from autoencoder.model import MLPEncoderGRUDecoderVAE
+from autoencoder.models import MLPEncoderGRUDecoderVAE
 from config import (
     LATENT_DIM, HIDDEN_DIMS, ACTIVATION,
     GRU_STACK, GRU_NEURONS,
