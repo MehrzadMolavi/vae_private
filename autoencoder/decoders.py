@@ -71,6 +71,13 @@ class GRUDecoder(BaseDecoder):
         max_seq_len = self.resolve_max_seq_len(target_tokens)
         hidden = self.init_hidden(z.size(0))
         z_seq = z.unsqueeze(0).expand(max_seq_len, -1, -1)
+        # The _ is the hidden state of the last time step for each layer,
+        # shape (num_layers, size_b, hidden_size) the mathematical formula is: (1-z)*(new gate) + z*(old gate)
+        # The sequence_output is the hidden state at every time step. It is simply saying,
+        # What does the GRU remember after seeing each token?
         sequence_output, _ = self.decode(z_seq, hidden)
+        # takes the hidden states from the GRU and converts them into scores for each possible token
+        # the final shape is (max_seq_len, batch_size, vocabulary_size).
+        # Transpose to (batch_size, max_seq_len, vocabulary_size) for consistency with the encoder output.
         logits = self.decode_FC(sequence_output)
         return logits.transpose(0, 1)
