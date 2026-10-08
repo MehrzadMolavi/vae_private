@@ -106,7 +106,9 @@ class GaussianMLPEncoder(BaseEncoder):
             Contains the reparameterized sample in ``batch_z``, the Gaussian mean in
             ``embedding``, and ``mu`` and ``log_var`` in ``aux``.
         """
+        # compute hidden vector by passing input trough the MLP
         h = self.encode_nn(batch_x)
+        # compute the Gaussian mean and log-variance vectors, and reparameterize to get a latent sample
         mu, log_var = self.encode_mu(h), self.encode_log_var(h)
         # TODO: consider adding a flag to optionally return the deterministic mu instead of a sample z
         z = self.reparameterize(mu, log_var)

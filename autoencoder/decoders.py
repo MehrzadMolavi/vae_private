@@ -28,6 +28,9 @@ class GRUDecoder(BaseDecoder):
     ):
         """Build a GRU latent decoder.
 
+        Note that `batch_first=False` is used in the GRU, so the input shape is ``(size_s, size_b, size_z)``
+        and the output shape is ``(size_s, size_b, size_h)``.
+
         Parameters
         ----------
         size_z
@@ -64,13 +67,36 @@ class GRUDecoder(BaseDecoder):
 
     def forward(
         self,
-        z: torch.Tensor,
+        batch_z: torch.Tensor,
         target_tokens: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        """Decode a batch of latent points into token scores."""
+        """Decode latent vectors into per-position token logits.
+
+        Each latent vector is repeated across the resolved sequence length and
+        passed through the GRU. ``target_tokens`` is used only to determine that
+        length; its token values do not condition the decoding.
+
+        Parameters
+        ----------
+        batch_z
+            Batch of latent vectors with shape ``(batch_size, size_z)``.
+        target_tokens
+            Optional target sequence used to infer the output length. When
+            omitted, the decoder's configured default sequence length is used.
+
+        Returns
+        -------
+        torch.Tensor
+            Logits with shape ``(batch_size, sequence_length, size_output)``.
+        """
+        # TODO: Consider removing target_tokens from the forward method
         max_seq_len = self.resolve_max_seq_len(target_tokens)
-        hidden = self.init_hidden(z.size(0))
-        z_seq = z.unsqueeze(0).expand(max_seq_len, -1, -1)
+        hidden = self.init_hidden(batch_z.size(0))
+        # add dimension of 1 at 0th position to make the shape (1, size_b, size_z)
+        # and then expand to (size_s, size_b, size_z). This means that for each sample,
+        # the GRU sees the same latent vector at every time step, and the hidden state is what changes over time.
+        # repeat the same latent vector at every sequence position
+        z_seq = batch_z.unsqueeze(0).expand(max_seq_len, -1, -1)
         # The _ is the hidden state of the last time step for each layer,
         # shape (num_layers, size_b, hidden_size) the mathematical formula is: (1-z)*(new gate) + z*(old gate)
         # The sequence_output is the hidden state at every time step. It is simply saying,
