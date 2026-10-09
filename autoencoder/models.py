@@ -36,26 +36,16 @@ class MLPEncoderGRUDecoderVAE(BaseAutoencoder):
     ) -> None:
         """Build a VAE from a Gaussian MLP encoder and latent GRU decoder.
 
-        Parameters
-        ----------
-        size_x
-            Size of the input features.
-        layers
-            Width of each encoder hidden layer.
-        size_z
-            Size of the latent vector.
-        gru_hidden_size
-            Hidden size of each decoder GRU layer.
-        gru_num_layers
-            Number of stacked GRU decoder layers.
-        size_output
-            Size of the output logits.
-        size_s
-            Optional default sequence length for decoding.
-        activation
-            Encoder activation name.
-        bias
-            Whether the encoder hidden Linear layers use bias terms.
+        Args:
+            size_x: Size of the input features.
+            layers: Number of neurons in each hidden layer, in order.
+            size_z: Size of the latent vector.
+            num_layers: Number of stacked GRU decoder layers.
+            hidden_size: Hidden size of each decoder GRU layer.
+            size_output: Size of the GRU output logits, usually the vocabulary size ``size_v``.
+            size_s: Maximum sequence length for decoding by GRU.
+            activation: Encoder activation name.
+            bias: Whether the encoder hidden Linear layers use bias terms.
         """
         super().__init__()
         self.size_x = size_x
@@ -80,7 +70,14 @@ class MLPEncoderGRUDecoderVAE(BaseAutoencoder):
         )
 
     def encode(self, batch_x: torch.Tensor) -> EncoderOutput:
-        """Encode a batch and expose ``mu`` as the stable embedding."""
+        """Encode a batch and expose ``mu`` as the stable embedding.
+
+        Args:
+            batch_x: Batch of input features with shape ``(size_b, size_x)``.
+
+        Returns:
+            Encoder output with a sampled latent vector and ``mu`` as ``embedding``.
+        """
         return self.encoder(batch_x)
 
     def decode(
@@ -88,5 +85,14 @@ class MLPEncoderGRUDecoderVAE(BaseAutoencoder):
         batch_z: torch.Tensor,
         target_tokens: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        """Decode latent vectors into token logits."""
+        """Decode latent vectors into token logits.
+
+        Args:
+            batch_z: Batch of latent vectors with shape ``(size_b, size_z)``.
+            target_tokens: Optional token indices with shape ``(size_b, size_s)``
+            used to infer the output length.
+
+        Returns:
+            Token logits with shape ``(size_b, size_s, size_v)``.
+        """
         return self.decoder(batch_z, target_tokens=target_tokens)

@@ -28,21 +28,16 @@ class GRUDecoder(BaseDecoder):
     ):
         """Build a GRU latent decoder.
 
-        Note that `batch_first=False` is used in the GRU, so the input shape is ``(size_s, size_b, size_z)``
-        and the output shape is ``(size_s, size_b, size_h)``.
+        The internal GRU uses ``batch_first=False``, so the GRU input shape is
+        ``(size_s, size_b, size_z)`` and the GRU output shape is
+        ``(size_s, size_b, hidden_size)``.
 
-        Parameters
-        ----------
-        size_z
-            Size of the latent space, which is GRU `input_size`.
-        hidden_size
-            Hidden size of each GRU layer.
-        num_layers
-            Number of GRU recurrent layers.
-        size_output
-            Number of logits per time step, usually the vocabulary size.
-        size_s
-            Optional default number of sequence positions to decode.
+        Args:
+            size_z: Size of the latent space, used as the GRU ``input_size``.
+            hidden_size: Hidden size of each GRU layer.
+            num_layers: Number of GRU recurrent layers.
+            size_output: Number of logits per time step, usually the vocabulary size ``size_v``.
+            size_s: Optional default number of sequence positions to decode.
         """
         super().__init__(size_s=size_s)
         self.latent_dimension = size_z
@@ -61,7 +56,14 @@ class GRUDecoder(BaseDecoder):
         self.decode_FC = nn.Linear(hidden_size, size_output)
 
     def init_hidden(self, batch_size: int = 1) -> torch.Tensor:
-        """Create an all-zero starting hidden state for the GRU."""
+        """Create an all-zero starting hidden state for the GRU.
+
+        Args:
+            batch_size: Number of samples in the batch.
+
+        Returns:
+            Initial hidden state with shape ``(num_layers, batch_size, hidden_size)``.
+        """
         w = next(self.parameters())
         return w.new_zeros(self.num_layers, batch_size, self.hidden_size)
 
@@ -76,34 +78,31 @@ class GRUDecoder(BaseDecoder):
         passed through the GRU. ``target_tokens`` is used only to determine that
         length; its token values do not condition the decoding.
 
-        Parameters
-        ----------
-        batch_z
-            Batch of latent vectors with shape ``(batch_size, size_z)``.
-        target_tokens
-            Optional target sequence used to infer the output length. When
-            omitted, the decoder's configured default sequence length is used.
+        Args:
+            batch_z: Batch of latent vectors with shape ``(size_b, size_z)``.
+            target_tokens: Optional target sequence with shape
+                ``(size_b, size_s)`` used to infer the output length. When
+                omitted, the decoder's configured default sequence length is
+                used.
 
-        Returns
-        -------
-        torch.Tensor
-            Logits with shape ``(batch_size, sequence_length, size_output)``.
+        Returns:
+            Logits with shape ``(size_b, size_s, size_output)``.
         """
         # TODO: Consider removing target_tokens from the forward method
         max_seq_len = self.resolve_max_seq_len(target_tokens)
         hidden = self.init_hidden(batch_z.size(0))
         # add dimension of 1 at 0th position to make the shape (1, size_b, size_z)
-        # and then expand to (size_s, size_b, size_z). This means that for each sample,
-        # the GRU sees the same latent vector at every time step, and the hidden state is what changes over time.
+        # and then expand to (size_s, size_b, size_z). This means that for each
+        # sample, the GRU sees the same latent vector at every time step.
         # repeat the same latent vector at every sequence position
         z_seq = batch_z.unsqueeze(0).expand(max_seq_len, -1, -1)
         # The _ is the hidden state of the last time step for each layer,
-        # shape (num_layers, size_b, hidden_size) the mathematical formula is: (1-z)*(new gate) + z*(old gate)
+        # shape (num_layers, size_b, hidden_size)
         # The sequence_output is the hidden state at every time step. It is simply saying,
         # What does the GRU remember after seeing each token?
         sequence_output, _ = self.decode(z_seq, hidden)
-        # takes the hidden states from the GRU and converts them into scores for each possible token
+        # Convert GRU hidden states into scores for each possible token.
         # the final shape is (max_seq_len, batch_size, vocabulary_size).
-        # Transpose to (batch_size, max_seq_len, vocabulary_size) for consistency with the encoder output.
+        # Transpose to (batch_size, max_seq_len, vocabulary_size).
         logits = self.decode_FC(sequence_output)
         return logits.transpose(0, 1)

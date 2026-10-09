@@ -14,7 +14,7 @@ __all__ = [
 ]
 
 
-# Activation functions the encoder can use, by the name given in config.py.
+# Activation functions the encoder can use, by the name given in config.yaml.
 ACTIVATIONS = {
     "relu": nn.ReLU,
     "leaky_relu": nn.LeakyReLU,
@@ -26,10 +26,10 @@ ACTIVATIONS = {
 
 
 class GaussianMLPEncoder(BaseEncoder):
-    """Feed-forward multi-layer perceptron encoder that predicts a Gaussian latent distribution.
+    """Feed-forward encoder that predicts a Gaussian latent distribution.
 
-    The output ``z`` is a reparameterized sample, while ``embedding`` is the Gaussian mean ``mu``
-    used as the stable downstream embedding.
+    The output ``batch_z`` is a reparameterized sample, while ``embedding`` is
+    the Gaussian mean ``mu`` used as the stable downstream embedding.
     """
 
     encoder_name = "gaussian_mlp_encoder"
@@ -44,18 +44,15 @@ class GaussianMLPEncoder(BaseEncoder):
     ) -> None:
         """Build a feed-forward Gaussian encoder.
 
-        Parameters
-        ----------
-        size_x
-            Size of the input features. If flattened one-hot tensor is used, this is ``size_s * size_v``.
-        layers
-            Number of neurons in each hidden layer, in order.
-        size_z
-            Size of the latent space.
-        activation
-            Activation function name. Must be a key of ``ACTIVATIONS``.
-        bias
-            Whether hidden Linear layers use bias terms.
+        Args:
+            size_x: Size of the input features.
+            layers: Number of neurons in each hidden layer, in order.
+            size_z: Size of the latent space.
+            activation: Activation function name. Must be a key of ``ACTIVATIONS``.
+            bias: Whether hidden Linear layers use bias terms.
+
+        Raises:
+            ValueError: If ``activation`` is not a supported activation name.
         """
         super().__init__()
         # check activation is valid
@@ -87,7 +84,15 @@ class GaussianMLPEncoder(BaseEncoder):
 
     @staticmethod
     def reparameterize(mu: torch.Tensor, log_var: torch.Tensor) -> torch.Tensor:
-        """Draw ``z = mu + eps * std`` with the reparameterization trick."""
+        """Draw a latent sample with the reparameterization trick.
+
+        Args:
+            mu: Mean of the approximate posterior with shape ``(size_b, size_z)``.
+            log_var: Log variance of the approximate posterior with shape ``(size_b, size_z)``.
+
+        Returns:
+            Reparameterized latent sample with shape ``(size_b, size_z)``.
+        """
         std = torch.exp(0.5 * log_var)
         eps = torch.randn_like(std)
         return eps.mul(std).add_(mu)
@@ -95,22 +100,18 @@ class GaussianMLPEncoder(BaseEncoder):
     def forward(self, batch_x: torch.Tensor) -> EncoderOutput:
         """Encode a batch of inputs into a Gaussian latent distribution.
 
-        Parameters
-        ----------
-        batch_x
-            Batch of input features shaped ``(size_b, size_x)``.
+        Args:
+            batch_x: Batch of input features with shape ``(size_b, size_x)``.
 
-        Returns
-        -------
-        EncoderOutput
-            Contains the reparameterized sample in ``batch_z``, the Gaussian mean in
-            ``embedding``, and ``mu`` and ``log_var`` in ``aux``.
+        Returns:
+            Encoder output containing the reparameterized sample in ``batch_z``,
+            the Gaussian mean in ``embedding``, and ``mu`` and ``log_var`` in ``aux``.
         """
         # compute hidden vector by passing input trough the MLP
         h = self.encode_nn(batch_x)
-        # compute the Gaussian mean and log-variance vectors, and reparameterize to get a latent sample
+        # compute the Gaussian parameters and reparameterize to get a latent sample.
         mu, log_var = self.encode_mu(h), self.encode_log_var(h)
-        # TODO: consider adding a flag to optionally return the deterministic mu instead of a sample z
+        # TODO: consider optionally returning deterministic mu instead of sampled z.
         z = self.reparameterize(mu, log_var)
         return EncoderOutput(
             batch_z=z,
