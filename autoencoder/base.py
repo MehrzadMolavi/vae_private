@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+from typing import Any
 
 import torch
 from torch import nn
@@ -172,6 +173,24 @@ class BaseAutoencoder(nn.Module, ABC):
 
     architecture_name = "base_autoencoder"
 
+    def optimizer_parameter_groups(
+        self,
+        *,
+        lr_enc: float,
+        lr_dec: float,
+    ) -> list[dict[str, Any]]:
+        """Return optimizer parameter groups for training.
+
+        Args:
+            lr_enc: Learning rate intended for encoder-like parameters.
+            lr_dec: Learning rate intended for decoder-like parameters.
+
+        Returns:
+            Parameter groups accepted by PyTorch optimizers. The default
+            trains all model parameters with ``lr_enc``.
+        """
+        return [{"params": self.parameters(), "lr": lr_enc}]
+
     @abstractmethod
     def encode(self, x: torch.Tensor) -> EncoderOutput:
         """Encode an input batch into latent-space tensors.
@@ -200,6 +219,16 @@ class BaseAutoencoder(nn.Module, ABC):
 
         Returns:
             Raw reconstruction logits with shape ``(size_b, size_s, size_v)``.
+        """
+
+    @abstractmethod
+    def checkpoint_config(self) -> dict[str, Any]:
+        """Return architecture metadata saved alongside trained parameters.
+
+        Returns:
+            A serializable dictionary with the constructor arguments or
+            architecture metadata needed to rebuild the concrete autoencoder.
+            Learned parameters are saved separately through ``state_dict()``.
         """
 
     def forward(

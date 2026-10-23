@@ -1,1 +1,271 @@
 # Autoencoder
+
+This package contains reusable code for building, training, evaluating and
+saving autoencoder models. Dataset-specific work should stay outside this
+package.
+
+## What Belongs Here
+
+- `base.py`: common output objects and abstract base classes.
+- `encoders.py`: reusable encoder modules.
+- `decoders.py`: reusable decoder modules.
+- `models.py`: composed autoencoder architectures.
+- `trainer.py`: reusable training loop.
+- `metrics.py`: loss functions such as VAE ELBO and reconstruction metrics.
+- `pipeline.py`: train from prepared settings, save checkpoints, and export embeddings.
+
+## Expected Data
+
+The source-level training pipeline currently assumes batches are token-index tensors:
+
+```text
+batch shape: (size_b, size_s)
+```
+
+where:
+
+- `size_b`: batch size
+- `size_s`: max sequence length
+- `size_v`: vocabulary size
+
+Padding positions should use index `size_v`, one past the last real token. The
+project-level `preprocessing.py` module converts this to one-hot tensors shaped
+`(size_b, size_s, size_v)`, then flattens them to `(size_b, size_s * size_v)`
+for the current MLP encoder. The generic trainer does not import preprocessing;
+pipelines pass the batch adapter explicitly.
+
+For the default preprocessing loader, provide those token indices in a compressed
+`.npz` file under one of these keys:
+
+- `token_indices`
+- `representations`
+- `data`
+
+The file can also include `train_indices`, `valid_indices`, `test_indices`,
+`unique_symbols`, `vocab_size`, `smiles`, `selfies` and `names`. If split
+indices are missing, the pipeline creates a deterministic 80/10/10 split from
+the configured seed.
+
+## Configure A Training Run
+
+Copy and edit the sample
+[configs/autoencoder.yaml](/Users/farnaz/Documents/projects/C2MCI/configs/autoencoder.yaml)
+for data, preprocessing and training settings:
+
+```yaml
+data:
+  path: ./practice/representations/autoencoder_representations.npz
+  format: token_indices_npz
+  representation_key: token_indices
+  split:
+    source: file_or_create
+    train_ratio: 0.8
+    valid_ratio: 0.1
+  preprocessing:
+    batch_adapter: token_index_batch_to_flat_one_hot
+
+paths:
+  path_model_save: ./practice/autoencoder_model.pt
+
+runtime:
+  seed: 42
+  device: auto
+
+autoencoder:
+  model: mlp_encoder_gru_decoder_vae
+  params:
+    size_z: 16
+    layers: [256, 128, 64]
+    activation: relu
+    num_layers: 1
+    hidden_size: 128
+
+training:
+  batch_size: 256
+  num_epochs: 100
+  lr_enc: 0.001
+  lr_dec: 0.001
+  kld_alpha: 1.0
+```
+
+Load settings in a dataset script:
+
+```python
+from config import load_config, resolve_device
+from autoencoder.trainer import set_seed
+
+settings = load_config("configs/autoencoder.yaml")
+device = resolve_device(settings.runtime.device)
+set_seed(settings.runtime.seed)
+```
+
+## Train With The Structured API
+
+Use this when writing new code.
+
+```python
+from torch.utils.data import DataLoader
+
+from autoencoder.models import build_autoencoder_model
+from autoencoder.pipeline import save_autoencoder_checkpoint
+from autoencoder.trainer import (
+    AutoencoderTrainer,
+    AutoencoderTrainingConfig,
+    set_seed,
+)
+from config import load_config, resolve_device
+from preprocessing import token_index_batch_to_flat_one_hot
+
+settings = load_config("configs/autoencoder.yaml")
+device = resolve_device(settings.runtime.device)
+set_seed(settings.runtime.seed)
+
+train_loader = DataLoader(
+    data_train,
+    batch_size=settings.training.batch_size,
+    shuffle=True,
+)
+val_loader = DataLoader(
+    data_valid,
+    batch_size=settings.training.batch_size,
+)
+
+model_params = dict(settings.autoencoder.params)
+model_params.update(
+    size_x=max_seq_len * vocab_size,
+    size_output=vocab_size,
+    size_s=max_seq_len,
+)
+model = build_autoencoder_model(
+    settings.autoencoder.model_name,
+    **model_params,
+).to(device)
+
+train_config = AutoencoderTrainingConfig(
+    size_s=max_seq_len,
+    size_v=vocab_size,
+    num_epochs=settings.training.num_epochs,
+    lr_enc=settings.training.lr_enc,
+    lr_dec=settings.training.lr_dec,
+    kld_alpha=settings.training.kld_alpha,
+    device=device,
+    log_dir=settings.tensorboard_log_dir,
+)
+
+trainer = AutoencoderTrainer(
+    model,
+    train_config,
+    batch_adapter=token_index_batch_to_flat_one_hot,
+)
+result = trainer.fit(train_loader, val_loader)
+model = result.model
+history = result.history
+
+save_autoencoder_checkpoint(
+    model=model,
+    path_checkpoint=settings.paths.path_model_save,
+    tokenizer={
+        "unique_symbols": unique_symbols,
+        "symbol_to_index": symbol_to_index,
+        "size_s": max_seq_len,
+        "size_v": vocab_size,
+    },
+    configs={
+        "experiment": settings,
+        "training": train_config,
+    },
+    metadata={"run_name": settings.run_name},
+)
+```
+
+The `autoencoder.model` value is the registered architecture name, and
+`autoencoder.params` contains constructor arguments specific to that model.
+Current training code adds data-derived arguments such as `size_x`,
+`size_output` and `size_s`. Currently supported:
+
+- `mlp_encoder_gru_decoder_vae`
+
+## Train From A Representation File
+
+Use this for the standard workflow once a dataset-specific module has generated
+representations:
+
+```python
+from autoencoder.pipeline import train_autoencoder
+from config import load_config
+from preprocessing import get_batch_adapter, load_autoencoder_dataset
+
+settings = load_config("configs/autoencoder.yaml")
+dataset = load_autoencoder_dataset(
+    settings.data.path,
+    seed=settings.runtime.seed,
+    data_format=settings.data.format,
+    representation_key=settings.data.representation_key,
+    split_source=settings.data.split.source,
+    train_ratio=settings.data.split.train_ratio,
+    valid_ratio=settings.data.split.valid_ratio,
+)
+batch_adapter = get_batch_adapter(settings.data.preprocessing.batch_adapter)
+
+result = train_autoencoder(
+    settings=settings,
+    dataset=dataset,
+    batch_adapter=batch_adapter,
+    path_source_data=settings.data.path,
+)
+```
+
+The CLI loads the config, loads token-index data from the configured
+`data.path`, resolves the configured batch adapter, and then calls the
+autoencoder pipeline with prepared objects. Dataset-specific generation and
+plotting remain outside this package. Pass `--data` to override `data.path` for
+a single run.
+
+## Custom Architectures
+
+To add another autoencoder architecture:
+
+1. Implement an encoder that subclasses `BaseEncoder`.
+2. Implement a decoder that subclasses `BaseDecoder`.
+3. Compose them in a `BaseAutoencoder` subclass.
+4. Implement `checkpoint_config()` on the `BaseAutoencoder` subclass.
+5. Override `optimizer_parameter_groups()` only if the model needs separate
+   optimizer groups.
+6. Return `EncoderOutput` from the encoder and `AutoencoderOutput` from the model.
+7. Reuse `AutoencoderTrainer`.
+
+If the dataloader does not already return prepared batches shaped as
+`(model_input, batch_x_for_loss, target_tokens)`, pass a `batch_adapter` to
+`AutoencoderTrainer`. If the model is not a VAE, pass a custom `loss_fn`.
+
+```python
+trainer = AutoencoderTrainer(
+    model,
+    train_config,
+    batch_adapter=my_batch_adapter,
+    loss_fn=my_loss_fn,
+    metric_fn=my_metric_fn,
+)
+```
+
+The batch adapter should return:
+
+```python
+model_input, batch_x_for_loss, target_tokens = batch_adapter(batch, config)
+```
+
+`target_tokens` may be `None`. Decoders that support teacher forcing or infer
+sequence length from the target can use it. The current GRU decoder only uses it
+to infer sequence length when `size_s` was not configured.
+
+## Downstream Embeddings
+
+For downstream tasks such as Bayesian optimization, use the stable embedding:
+
+```python
+encoded = model.encode(input_tensor)
+embedding = encoded.embedding
+```
+
+For a VAE this embedding is usually `mu`, while `batch_z` is the sampled latent
+vector used by the decoder.
