@@ -14,7 +14,7 @@ __all__ = [
 ]
 
 
-# Activation functions the encoder can use, by the name given in config.yaml.
+# Activation functions the encoder can use, by the name given in YAML configs.
 ACTIVATIONS = {
     "relu": nn.ReLU,
     "leaky_relu": nn.LeakyReLU,

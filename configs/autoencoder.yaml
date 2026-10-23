@@ -1,0 +1,33 @@
+data:
+  path: ./practice/representations/autoencoder_representations.npz
+  format: token_indices_npz
+  representation_key: token_indices
+  split:
+    source: file_or_create
+    train_ratio: 0.8
+    valid_ratio: 0.1
+  preprocessing:
+    batch_adapter: token_index_batch_to_flat_one_hot
+
+paths:
+  path_model_save: ./practice/autoencoder_model.pt
+
+runtime:
+  seed: 42
+  device: auto
+
+autoencoder:
+  model: mlp_encoder_gru_decoder_vae
+  params:
+    size_z: 16
+    layers: [256, 128, 64]
+    activation: relu
+    num_layers: 1
+    hidden_size: 128
+
+training:
+  batch_size: 256
+  num_epochs: 100
+  lr_enc: 0.001
+  lr_dec: 0.001
+  kld_alpha: 1.0

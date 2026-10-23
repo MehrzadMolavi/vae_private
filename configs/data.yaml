@@ -1,0 +1,17 @@
+dataset: nhc
+run_name: nhc_representations
+
+paths:
+  path_output: ./practice/representations/nhc_ligand_representations.npz
+  path_xyz_dir: ./practice/xyz/
+
+runtime:
+  seed: 42
+  num_cores: 16
+
+split:
+  train_ratio: 0.8
+  valid_ratio: 0.1
+
+validation:
+  roundtrip: true
