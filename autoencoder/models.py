@@ -5,6 +5,8 @@ This module contains full autoencoder architectures built from reusable encoders
 
 from __future__ import annotations
 
+from typing import Any
+
 import torch
 
 from autoencoder.base import BaseAutoencoder, BaseDecoder, BaseEncoder, EncoderOutput
@@ -14,6 +16,9 @@ from autoencoder.encoders import GaussianMLPEncoder
 
 __all__ = [
     "MLPEncoderGRUDecoderVAE",
+    "AUTOENCODER_MODEL_REGISTRY",
+    "build_autoencoder_model",
+    "available_autoencoder_models",
 ]
 
 
@@ -53,6 +58,10 @@ class MLPEncoderGRUDecoderVAE(BaseAutoencoder):
         self.size_z = size_z
         self.size_output = size_output
         self.activation = activation
+        self.num_layers = num_layers
+        self.hidden_size = hidden_size
+        self.size_s = size_s
+        self.bias = bias
 
         self.encoder: BaseEncoder = GaussianMLPEncoder(
             size_x=size_x,
@@ -96,3 +105,65 @@ class MLPEncoderGRUDecoderVAE(BaseAutoencoder):
             Token logits with shape ``(size_b, size_s, size_v)``.
         """
         return self.decoder(batch_z, target_tokens=target_tokens)
+
+    def checkpoint_config(self) -> dict[str, Any]:
+        """Return constructor metadata needed to rebuild this architecture.
+
+        Learned model parameters are saved separately through ``state_dict()``.
+        """
+        return {
+            "size_x": self.size_x,
+            "layers": list(self.layers),
+            "size_z": self.size_z,
+            "num_layers": self.num_layers,
+            "hidden_size": self.hidden_size,
+            "size_output": self.size_output,
+            "size_s": self.decoder.size_s,
+            "activation": self.activation,
+            "bias": self.bias,
+        }
+
+    def optimizer_parameter_groups(
+        self,
+        *,
+        lr_enc: float,
+        lr_dec: float,
+    ) -> list[dict[str, Any]]:
+        """Return separate optimizer groups for encoder and decoder modules."""
+        return [
+            {"params": self.encoder.parameters(), "lr": lr_enc},
+            {"params": self.decoder.parameters(), "lr": lr_dec},
+        ]
+
+
+AUTOENCODER_MODEL_REGISTRY: dict[str, type[BaseAutoencoder]] = {
+    MLPEncoderGRUDecoderVAE.architecture_name: MLPEncoderGRUDecoderVAE,
+}
+
+
+def available_autoencoder_models() -> tuple[str, ...]:
+    """Return the available autoencoder architecture names."""
+    return tuple(sorted(AUTOENCODER_MODEL_REGISTRY))
+
+
+def build_autoencoder_model(model_name: str, **kwargs) -> BaseAutoencoder:
+    """Instantiate a registered autoencoder model.
+
+    Args:
+        model_name: Registered architecture name from a YAML config file.
+        **kwargs: Keyword arguments passed to the selected model class.
+
+    Returns:
+        Instantiated autoencoder model.
+    """
+    # get the model class from the registry
+    try:
+        model_class = AUTOENCODER_MODEL_REGISTRY[model_name]
+    except KeyError as exc:
+        supported = ", ".join(available_autoencoder_models())
+        raise ValueError(
+            f"Unknown autoencoder model {model_name!r}. "
+            f"Supported models: {supported}"
+        ) from exc
+    # initialize the model class with the provided keyword arguments
+    return model_class(**kwargs)
