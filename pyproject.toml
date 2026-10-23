@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "c2mci"
+version = "0.1.0"
+description = "Command-line workflows for C2MCI experiments."
+readme = "README.md"
+requires-python = ">=3.10"
+
+[project.scripts]
+cli = "cli:main"
+c2mci = "cli:main"
+
+[tool.setuptools]
+py-modules = ["cli", "config", "preprocessing"]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = [
+    "autoencoder*",
+    "bopt*",
+    "datasets*",
+]
+
+[tool.setuptools.data-files]
+configs = [
+    "configs/autoencoder.yaml",
+    "configs/data.yaml",
+    "configs/bopt.yaml",
+]
