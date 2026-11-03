@@ -31,11 +31,12 @@ import torch
 import selfies as sf
 from rdkit import Chem
 from rdkit.Chem import AllChem, rdmolfiles
-from config import DEVICE
-
-import ligands
-from ligands import linkers, wingtips, right_wingtips, backbones
-from modules import reverse_marked_smiles
+if __package__:
+    from .ligands import linkers, wingtips, right_wingtips, backbones
+    from .modules import reverse_marked_smiles
+else:  # Existing direct imports from NHC notebooks.
+    from ligands import linkers, wingtips, right_wingtips, backbones
+    from modules import reverse_marked_smiles
 
 # --- Known experimental absorption data (SMILES -> lambda_max in nm) ---
 # "[C]" in these SMILES is the carbene carbon.

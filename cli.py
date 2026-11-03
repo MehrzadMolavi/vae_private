@@ -1,287 +1,192 @@
-"""Command-line interface for C2MCI workflows."""
+"""The single command-line entry point for C2MCI workflows."""
 
 from __future__ import annotations
 
 import argparse
-import ast
-from pathlib import Path
-import sys
+import yaml
 
 
-PROJECT_ROOT = Path(__file__).resolve().parent
-DB_NHC_DIR = PROJECT_ROOT / "datasets" / "db_nhc"
+def build_parser():
+    """Build the single project command-line parser.
 
+    Returns
+    -------
+    argparse.ArgumentParser
+        Parser with the model-listing and NHC workflow commands.
+    """
+    parser = argparse.ArgumentParser(description="C2MCI workflows")
+    commands = parser.add_subparsers(dest="command", required=True)
+    models = commands.add_parser("list-autoencoder-models", help="List registered architectures")
+    models.set_defaults(handler=_list_models)
+    nhc = commands.add_parser("nhc", help="NHC data, training, and plots")
+    workflows = nhc.add_subparsers(dest="workflow", required=True)
 
-def main(argv: list[str] | None = None) -> int:
-    """Run the C2MCI command-line interface."""
-    parser = build_parser()
-    args = parser.parse_args(argv)
-
-    if args.command == "list-autoencoder-models":
-        return _list_autoencoder_models()
-    if args.command == "nhc" and args.nhc_command in {
-        "generate-representations",
-        "representations",
-    }:
-        return _generate_nhc_representations(args)
-    if args.command == "nhc" and args.nhc_command == "train":
-        return _train_autoencoder(args)
-    if args.command == "nhc" and args.nhc_command == "postprocess":
-        return _postprocess_nhc(args)
-
-    parser.error("No command selected.")
-    return 2
-
-
-def build_parser() -> argparse.ArgumentParser:
-    """Build the argument parser for all CLI commands."""
-    parser = argparse.ArgumentParser(
-        description="Run C2MCI training and analysis workflows.",
-    )
-    subparsers = parser.add_subparsers(dest="command", required=True)
-
-    subparsers.add_parser(
-        "list-autoencoder-models",
-        help="List autoencoder architecture names accepted by autoencoder configs.",
-    )
-
-    nhc_parser = subparsers.add_parser(
-        "nhc",
-        help="Run NHC dataset workflows.",
-    )
-    nhc_subparsers = nhc_parser.add_subparsers(
-        dest="nhc_command",
-        required=True,
-    )
-
-    representations_parser = nhc_subparsers.add_parser(
+    generate = workflows.add_parser(
         "generate-representations",
         aliases=["representations"],
-        help="Generate and save NHC ligand token-index representations.",
+        help="Generate a token-index NPZ dataset",
     )
-    representations_parser.add_argument(
-        "--config",
-        required=True,
-        help="Path to a data YAML config file, such as configs/data.yaml.",
-    )
-    representations_parser.add_argument(
-        "--output",
-        default=None,
-        help="Destination .npz file for generated ligand representations.",
-    )
-    representations_parser.add_argument(
-        "--xyz-dir",
-        default=None,
-        help="Directory for generated XYZ folders. Defaults to the NHC setting.",
-    )
-    representations_parser.add_argument(
-        "--no-xyz-dir",
-        action="store_true",
-        help="Disable XYZ directory creation during NHC generation.",
-    )
-    representations_parser.add_argument(
-        "--cores",
-        type=int,
-        default=None,
-        help="Number of workers for molecule generation and SELFIES conversion.",
-    )
-    representations_parser.add_argument(
-        "--skip-roundtrip-check",
-        action="store_true",
-        help="Skip the SELFIES tokenizer round-trip validation sample.",
-    )
+    generate.add_argument("--config", required=True)
+    generate.add_argument("--output", help="Override the destination NPZ file")
+    xyz = generate.add_mutually_exclusive_group()
+    xyz.add_argument("--xyz-dir", help="Create the original XYZ category folders")
+    xyz.add_argument("--no-xyz-dir", action="store_true")
+    generate.add_argument("--cores", type=int)
+    generate.add_argument("--skip-roundtrip-check", action="store_true")
+    generate.set_defaults(handler=_generate)
 
-    train_parser = nhc_subparsers.add_parser(
-        "train",
-        help="Train the configured autoencoder from a representation .npz file.",
-    )
-    train_parser.add_argument(
-        "--config",
-        required=True,
-        help="Path to an autoencoder YAML config file, such as configs/autoencoder.yaml.",
-    )
-    train_parser.add_argument(
-        "--data",
-        default=None,
-        help="Override data.path from the autoencoder YAML config.",
-    )
-    train_parser.add_argument(
-        "--latent-output",
-        default=None,
-        help="Optional path for saved latent embeddings.",
-    )
-    train_parser.add_argument(
-        "--no-latent-export",
-        action="store_true",
-        help="Do not save latent embeddings after training.",
-    )
+    train = workflows.add_parser("train", help="Train from a saved representation file")
+    train.add_argument("--config", required=True)
+    train.add_argument("--data", help="Override the representation NPZ path")
+    train.add_argument("--latent-output", help="Override the latent NPZ path")
+    train.add_argument("--no-latent-export", action="store_true")
+    train.set_defaults(handler=_train)
 
-    postprocess_parser = nhc_subparsers.add_parser(
-        "postprocess",
-        help="Generate standard plots from a saved NHC latent-output .npz file.",
-    )
-    postprocess_parser.add_argument(
-        "--latent-output",
-        required=True,
-        help="Path to the latent-output .npz file.",
-    )
-    postprocess_parser.add_argument(
-        "--run-name",
-        required=True,
-        help="Run name used to derive output figure paths.",
-    )
-    postprocess_parser.add_argument(
-        "--latent-dim",
-        type=int,
-        default=None,
-        help="Optional latent dimension label for generated plots.",
-    )
-    postprocess_parser.add_argument(
-        "--kld-alpha",
-        type=float,
-        default=None,
-        help="Optional KL-divergence weight label for generated plots.",
-    )
-
+    postprocess = workflows.add_parser("postprocess", help="Save PCA and t-SNE plots")
+    postprocess.add_argument("--latent-output", required=True)
+    postprocess.add_argument("--run-name", required=True)
+    postprocess.add_argument("--latent-dim", type=int)
+    postprocess.add_argument("--kld-alpha", type=float)
+    postprocess.set_defaults(handler=_postprocess)
     return parser
 
 
-def _list_autoencoder_models() -> int:
+def main(argv=None):
+    """Execute a project workflow from command-line arguments.
+
+    Parameters
+    ----------
+    argv : list[str] or None, optional
+        Command-line arguments excluding the executable name. None reads sys.argv[1:].
+        Default: ``None``.
+
+    Returns
+    -------
+    int
+        Zero after successful completion. Argument or configuration errors exit with status
+        2.
+    """
+    parser = build_parser()
+    args = parser.parse_args(argv)
     try:
-        from autoencoder.models import available_autoencoder_models
+        args.handler(args)
+    except (OSError, ValueError, KeyError, yaml.YAMLError) as exc:
+        parser.exit(2, f"C2MCI error: {exc}\n")
     except ModuleNotFoundError as exc:
-        if exc.name != "torch":
-            raise
-        model_names = _model_names_from_source()
-    else:
-        model_names = available_autoencoder_models()
-
-    for model_name in model_names:
-        print(model_name)
+        parser.exit(2, f"Missing dependency {exc.name!r}; see README.md for installation extras.\n")
     return 0
 
 
-def _generate_nhc_representations(args: argparse.Namespace) -> int:
-    _add_path_db_nhc()
-    from pipeline import generate_nhc_ligand_representations
+def _list_models(args):
+    """Print the registered autoencoder architecture names.
 
-    kwargs = {}
-    if args.output is not None:
-        kwargs["path_output"] = args.output
-    if args.xyz_dir is not None:
-        kwargs["path_xyz_dir"] = args.xyz_dir
-    if args.no_xyz_dir:
-        kwargs["create_xyz_dir"] = False
-    if args.cores is not None:
-        kwargs["cores"] = args.cores
-    if args.skip_roundtrip_check:
-        kwargs["validate_roundtrip"] = False
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed argparse namespace containing the options for this workflow.
 
-    result = generate_nhc_ligand_representations(
-        path_config=args.config,
-        **kwargs,
-    )
+    Returns
+    -------
+    None
+        Architecture names are printed to standard output.
+    """
+    from autoencoder.models import available_autoencoder_models
 
-    print("\nRepresentation generation finished.")
-    print(f"Run name: {result.run_name}")
-    print(f"Representation file: {result.path_output}")
-    print(f"Molecules: {result.num_molecules}")
-    print(f"SELFIES: {result.num_selfies}")
-    print(f"Max sequence length: {result.max_seq_len}")
-    print(f"Vocabulary size: {result.vocab_size}")
-    return 0
+    print("\n".join(available_autoencoder_models()))
 
 
-def _train_autoencoder(args: argparse.Namespace) -> int:
+def _train(args):
+    """Load representations and run the configured training pipeline.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed argparse namespace containing the options for this workflow.
+
+    Returns
+    -------
+    None
+        Training artifacts are written by the autoencoder pipeline.
+    """
     from autoencoder.pipeline import train_autoencoder
     from config import load_config
     from preprocessing import get_batch_adapter, load_autoencoder_dataset
 
-    #
-    # Load the settings from the YAML config file, build the dataset, and get the batch adapter
-    #
     settings = load_config(args.config)
-    path_data = args.data if args.data is not None else settings.data.path
-    # this returns as instance of autoencoder.pipeline.AutoencoderDataset
+    data = settings.data
+    path_data = args.data if args.data is not None else data.path
     dataset = load_autoencoder_dataset(
         path_data,
-        seed=settings.runtime.seed,
-        data_format=settings.data.format,
-        representation_key=settings.data.representation_key,
-        split_source=settings.data.split.source,
-        train_ratio=settings.data.split.train_ratio,
-        valid_ratio=settings.data.split.valid_ratio,
+        seed=settings.seed,
+        data_format=data.format,
+        representation_key=data.representation_key,
+        split_source=data.split_source,
+        train_ratio=data.train_ratio,
+        valid_ratio=data.valid_ratio,
     )
-    # this returns a callable that converts a batch of dataset samples into a batch of model inputs
-    batch_adapter = get_batch_adapter(settings.data.preprocessing.batch_adapter)
-
-    #
-    # Train the autoencoder model and save the checkpoint
-    #
-    # this returns an instance of autoencoder.pipeline.AutoencoderTrainingResult
     result = train_autoencoder(
-        settings=settings,
-        dataset=dataset,
-        batch_adapter=batch_adapter,
+        settings,
+        dataset,
+        batch_adapter=get_batch_adapter(data.batch_adapter),
         path_latent_output=args.latent_output,
         save_latents=not args.no_latent_export,
         path_source_data=path_data,
     )
-
-    print("\nTraining finished.")
-    print(f"Run name: {result.run_name}")
-    print(f"Model checkpoint: {result.path_model_save}")
+    print(f"Checkpoint: {result.path_model_save}")
     if result.path_latent_output is not None:
-        print(f"Latent outputs: {result.path_latent_output}")
-    print(f"Samples: {result.num_samples}")
-    print(f"Max sequence length: {result.size_s}")
-    print(f"Vocabulary size: {result.size_v}")
-    return 0
+        print(f"Latents: {result.path_latent_output}")
 
 
-def _postprocess_nhc(args: argparse.Namespace) -> int:
-    _add_path_db_nhc()
-    from pipeline import postprocess_nhc_latent_outputs
+def _generate(args):
+    """Generate NHC representations from parsed command-line options.
 
-    postprocess_nhc_latent_outputs(
-        path_latent_output=args.latent_output,
-        run_name=args.run_name,
-        latent_dim=args.latent_dim,
-        kld_alpha=args.kld_alpha,
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed argparse namespace containing the options for this workflow.
+
+    Returns
+    -------
+    None
+        The representation archive is written and its location printed.
+    """
+    from datasets.db_nhc.pipeline import generate_nhc_ligand_representations
+
+    result = generate_nhc_ligand_representations(
+        args.config,
+        path_output=args.output,
+        path_xyz_dir=args.xyz_dir,
+        create_xyz_dir=not args.no_xyz_dir,
+        cores=args.cores,
+        validate_roundtrip=False if args.skip_roundtrip_check else None,
     )
-    print("Postprocessing finished.")
-    return 0
+    print(f"Representations: {result.path_output}")
+    print(f"Generated: {result.num_molecules} | SELFIES: {result.num_selfies}")
 
 
-def _add_path_db_nhc() -> None:
-    path_db_nhc = str(DB_NHC_DIR)
-    if path_db_nhc not in sys.path:
-        sys.path.insert(0, path_db_nhc)
+def _postprocess(args):
+    """Generate projection plots from parsed command-line options.
 
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed argparse namespace containing the options for this workflow.
 
-def _model_names_from_source() -> tuple[str, ...]:
-    path_models = PROJECT_ROOT / "autoencoder" / "models.py"
-    tree = ast.parse(path_models.read_text(encoding="utf-8"))
-    model_names: set[str] = set()
-    for node in tree.body:
-        if not isinstance(node, ast.ClassDef):
-            continue
-        for statement in node.body:
-            if not isinstance(statement, ast.Assign):
-                continue
-            if not _assigns_architecture_name(statement):
-                continue
-            value = statement.value
-            if isinstance(value, ast.Constant) and isinstance(value.value, str):
-                model_names.add(value.value)
-    return tuple(sorted(model_names))
+    Returns
+    -------
+    None
+        Projection figures are saved and their paths printed.
+    """
+    from datasets.db_nhc.pipeline import postprocess_nhc_latent_outputs
 
-
-def _assigns_architecture_name(statement: ast.Assign) -> bool:
-    return any(
-        isinstance(target, ast.Name) and target.id == "architecture_name"
-        for target in statement.targets
+    paths = postprocess_nhc_latent_outputs(
+        args.latent_output,
+        args.run_name,
+        args.latent_dim,
+        args.kld_alpha,
     )
+    for path in paths:
+        print(f"Plot: {path}")
 
 
 if __name__ == "__main__":

@@ -1,463 +1,593 @@
-"""YAML-backed configuration helpers for project workflows."""
+"""Settings for the YAML files in configs/. Paths are relative to the working directory."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from functools import lru_cache
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-
+import math
+import yaml
 
 PATH_CONFIG_DEFAULT = Path(__file__).resolve().parent / "configs" / "autoencoder.yaml"
 
 
 @dataclass(frozen=True)
-class PathSettings:
-    path_model_save: str
-
-
-@dataclass(frozen=True)
-class RuntimeSettings:
-    seed: int
-    device: str
-
-
-@dataclass(frozen=True)
-class DataPreprocessingSettings:
-    batch_adapter: str | None
-
-
-@dataclass(frozen=True)
-class DataSplitSettings:
-    source: str
-    train_ratio: float
-    valid_ratio: float
-
-
-@dataclass(frozen=True)
 class DataSettings:
-    path: str
-    format: str
-    representation_key: str | None
-    split: DataSplitSettings
-    preprocessing: DataPreprocessingSettings
+    """Describe a persisted token dataset and its preprocessing policy.
+
+    Parameters
+    ----------
+    path : str, optional
+        Input or output filesystem path. Relative paths use the current working directory.
+        Default: ``'./practice/representations/nhc_ligand_representations.npz'``.
+    format : str, optional
+        Persisted representation format; the current loader supports token_indices_npz.
+        Default: ``'token_indices_npz'``.
+    representation_key : str | None, optional
+        NPZ key containing the integer token matrix. Automatic discovery accepts
+        token_indices, representations, or data.
+        Default: ``'token_indices'``.
+    split_source : str, optional
+        Use saved splits (file), create seeded splits (create), or prefer saved splits
+        (file_or_create).
+        Default: ``'file_or_create'``.
+    train_ratio : float, optional
+        Fraction assigned to training when creating splits. It must be positive.
+        Default: ``0.8``.
+    valid_ratio : float, optional
+        Fraction assigned to validation; train_ratio + valid_ratio must be less than one.
+        Default: ``0.1``.
+    batch_adapter : str | None, optional
+        Registered batch-adapter name, or None for already prepared batches. The YAML stores
+        this name, not a Python callable.
+        Default: ``'token_index_batch_to_flat_one_hot'``.
+    """
+
+    path: str = "./practice/representations/nhc_ligand_representations.npz"
+    format: str = "token_indices_npz"
+    representation_key: str | None = "token_indices"
+    split_source: str = "file_or_create"
+    train_ratio: float = 0.8
+    valid_ratio: float = 0.1
+    batch_adapter: str | None = "token_index_batch_to_flat_one_hot"
 
 
 @dataclass(frozen=True)
 class AutoencoderSettings:
-    model_name: str
-    params: dict[str, Any]
+    """Select an architecture and its constructor parameters.
+
+    Parameters
+    ----------
+    model_name : str, optional
+        Architecture name registered in AUTOENCODER_MODEL_REGISTRY.
+        Default: ``'mlp_encoder_gru_decoder_vae'``.
+    params : dict[str, Any], optional
+        Constructor arguments for the selected architecture. Dataset dimensions are supplied
+        by the pipeline.
+    """
+
+    model_name: str = "mlp_encoder_gru_decoder_vae"
+    params: dict[str, Any] = field(default_factory=dict)
 
     @property
-    def latent_dim(self) -> int | None:
-        """Return the configured latent size when the selected model has one."""
-        value = self.params.get("size_z")
-        if value is None:
-            return None
-        return int(value)
+    def latent_dim(self):
+        """Return the selected model's configured latent size.
+
+        Returns
+        -------
+        int or None
+            Configured size_z, or None for architectures without that parameter.
+        """
+        return self.params.get("size_z")
 
 
 @dataclass(frozen=True)
 class TrainingSettings:
-    batch_size: int
-    num_epochs: int
-    lr_enc: float
-    lr_dec: float
-    kld_alpha: float
+    """Configure batching and the VAE training objective.
 
+    Parameters
+    ----------
+    batch_size : int, optional
+        Number of samples processed per loader batch.
+        Default: ``256``.
+    num_epochs : int, optional
+        Maximum number of training epochs.
+        Default: ``100``.
+    lr_enc : float, optional
+        Learning rate for encoder parameters.
+        Default: ``0.001``.
+    lr_dec : float, optional
+        Learning rate for decoder parameters.
+        Default: ``0.001``.
+    kld_alpha : float, optional
+        Nonnegative weight multiplying the Gaussian KL-divergence term.
+        Default: ``1.0``.
+    """
 
-@dataclass(frozen=True)
-class DataWorkflowPathSettings:
-    path_output: str
-    path_xyz_dir: str | None
-
-
-@dataclass(frozen=True)
-class DataWorkflowRuntimeSettings:
-    seed: int
-    num_cores: int | None
-
-
-@dataclass(frozen=True)
-class DataWorkflowSettings:
-    dataset: str
-    run_name: str
-    paths: DataWorkflowPathSettings
-    runtime: DataWorkflowRuntimeSettings
-    split: DataSplitSettings
-    validate_roundtrip: bool
+    batch_size: int = 256
+    num_epochs: int = 100
+    lr_enc: float = 0.0001
+    lr_dec: float = 0.0001
+    kld_alpha: float = 1.0
 
 
 @dataclass(frozen=True)
 class ExperimentSettings:
+    """Collect the data, model, training, output, and runtime settings.
+
+    Parameters
+    ----------
+    data : DataSettings
+        Input representations and, for a dataset bundle, the associated vocabulary and split
+        metadata.
+    autoencoder : AutoencoderSettings
+        Selected architecture and its model constructor parameters.
+    training : TrainingSettings
+        Batch size, epoch count, learning rates, and KL-divergence weight.
+    path_model_save : str, optional
+        Destination model checkpoint path.
+        Default: ``'./practice/autoencoder_model.pt'``.
+    seed : int, optional
+        Seed for reproducible data splits and Python, NumPy, and PyTorch random generators.
+        Default: ``42``.
+    device : str, optional
+        PyTorch device or device label. The label auto selects CUDA, then MPS, then CPU.
+        Default: ``'auto'``.
+    """
+
     data: DataSettings
-    paths: PathSettings
-    runtime: RuntimeSettings
     autoencoder: AutoencoderSettings
     training: TrainingSettings
+    path_model_save: str = "./practice/autoencoder_model.pt"
+    seed: int = 42
+    device: str = "auto"
 
     @property
-    def run_name(self) -> str:
+    def run_name(self):
+        """Return the experiment label used for artifacts.
+
+        Returns
+        -------
+        str
+            Architecture and training hyperparameters combined into a filename label.
+        """
         return self.run_name_for(self.autoencoder.latent_dim)
 
-    def run_name_for(self, latent_dim: int | None = None) -> str:
-        kld_alpha = _format_run_value(self.training.kld_alpha)
-        lr_enc = _format_run_value(self.training.lr_enc)
-        model_label = self.autoencoder.model_name
+    def run_name_for(self, latent_dim=None):
+        """Build an experiment label for a given latent dimension.
+
+        Parameters
+        ----------
+        latent_dim : int or None, optional
+            Latent dimension to include in the derived run name or figure label.
+            Default: ``None``.
+
+        Returns
+        -------
+        str
+            Run label using the supplied latent dimension.
+        """
+        model = self.autoencoder.model_name
         if latent_dim is not None:
-            model_label = f"{model_label}_ld{_format_run_value(latent_dim)}"
-        return (
-            f"{model_label}"
-            f"_ep{self.training.num_epochs}"
-            f"_bs{self.training.batch_size}"
-            f"_kld{kld_alpha}_lr{lr_enc}"
-        )
+            model += f"_ld{latent_dim}"
+        t = self.training
+        return f"{model}_ep{t.num_epochs}_bs{t.batch_size}_kld{t.kld_alpha:g}_lr{t.lr_enc:g}"
 
     @property
-    def tensorboard_log_dir(self) -> str:
+    def tensorboard_log_dir(self):
+        """Return the TensorBoard directory for the configured model.
+
+        Returns
+        -------
+        str
+            TensorBoard directory derived from this configuration's run label.
+        """
         return f"./runs/{self.run_name}"
 
-    def tensorboard_log_dir_for(self, latent_dim: int) -> str:
+    def tensorboard_log_dir_for(self, latent_dim):
+        """Return the TensorBoard directory for another latent dimension.
+
+        Parameters
+        ----------
+        latent_dim : int or None
+            Latent dimension to include in the derived run name or figure label.
+
+        Returns
+        -------
+        str
+            TensorBoard directory derived from the specified latent dimension.
+        """
         return f"./runs/{self.run_name_for(latent_dim)}"
 
 
+@dataclass(frozen=True)
+class DataWorkflowSettings:
+    """Configure NHC enumeration, tokenization, and dataset splitting.
+
+    Parameters
+    ----------
+    dataset : str, optional
+        Dataset identifier. The representation-generation workflow accepts nhc.
+        Default: ``'nhc'``.
+    run_name : str, optional
+        Label identifying a run in artifact names and metadata.
+        Default: ``'nhc_seed42'``.
+    path_output : str, optional
+        Destination compressed representation NPZ file.
+        Default: ``'./practice/representations/nhc_ligand_representations.npz'``.
+    path_xyz_dir : str | None, optional
+        Root for the original category folders, or None to suppress folder creation. The
+        generator does not write XYZ coordinates.
+        Default: ``'./practice/xyz/'``.
+    seed : int, optional
+        Seed for reproducible data splits and Python, NumPy, and PyTorch random generators.
+        Default: ``42``.
+    num_cores : int | None, optional
+        Positive worker count, or None to use the workflow worker default.
+        Default: ``None``.
+    train_ratio : float, optional
+        Fraction assigned to training when creating splits. It must be positive.
+        Default: ``0.8``.
+    valid_ratio : float, optional
+        Fraction assigned to validation; train_ratio + valid_ratio must be less than one.
+        Default: ``0.1``.
+    validate_roundtrip : bool, optional
+        Whether to check that token decoding reproduces up to 100 input SELFIES strings.
+        Default: ``True``.
+    """
+
+    dataset: str = "nhc"
+    run_name: str = "nhc_seed42"
+    path_output: str = "./practice/representations/nhc_ligand_representations.npz"
+    path_xyz_dir: str | None = "./practice/xyz/"
+    seed: int = 42
+    num_cores: int | None = None
+    train_ratio: float = 0.8
+    valid_ratio: float = 0.1
+    validate_roundtrip: bool = True
+
+
+def _mapping(value, name, allowed=None):
+    """Validate and copy a configuration mapping.
+
+    Parameters
+    ----------
+    value : object
+        Value to validate or convert before constructing settings.
+    name : str
+        Name of the setting, registered component, or array being requested.
+    allowed : set[str] or None, optional
+        Permitted mapping keys; None leaves key validation to the caller.
+        Default: ``None``.
+
+    Returns
+    -------
+    dict
+        A copy of the validated mapping.
+
+    Raises
+    ------
+    ValueError
+        If the value is not a string-keyed mapping or contains an unexpected key.
+    """
+    if not isinstance(value, dict) or any(not isinstance(k, str) for k in value):
+        raise ValueError(f"{name} must be a mapping with string keys")
+    if allowed is not None and set(value) - set(allowed):
+        raise ValueError(f"Unknown {name} setting(s): {sorted(set(value) - set(allowed))}")
+    return dict(value)
+
+
+def _read_yaml(path):
+    """Read a YAML file using PyYAML.
+
+    Parameters
+    ----------
+    path : str or pathlib.Path
+        Input or output filesystem path. Relative paths use the current working directory.
+
+    Returns
+    -------
+    dict
+        Parsed root mapping. A non-mapping document is rejected.
+
+    Raises
+    ------
+    OSError
+        If the YAML file cannot be opened.
+    yaml.YAMLError
+        If PyYAML cannot parse the document.
+    ValueError
+        If the document root is not a mapping.
+    """
+    with Path(path).expanduser().open(encoding="utf-8") as stream:
+        return _mapping(yaml.safe_load(stream), "config")
+
+
+def _settings(cls, name, **values):
+    """Construct a settings dataclass and report unknown fields as configuration errors.
+
+    Parameters
+    ----------
+    cls : type
+        Settings dataclass to initialize with the supplied keyword fields.
+    name : str
+        Name of the setting, registered component, or array being requested.
+    **values : dict
+        Keyword values used to initialize the settings dataclass.
+
+    Returns
+    -------
+    dataclass instance
+        Initialized instance of cls.
+
+    Raises
+    ------
+    ValueError
+        If the supplied fields do not match the dataclass constructor.
+    """
+    try:
+        return cls(**values)
+    except TypeError as exc:
+        raise ValueError(f"Invalid {name} settings: {exc}") from exc
+
+
+def _validate_split(train, valid):
+    """Check that split fractions leave room for a held-out test set.
+
+    Parameters
+    ----------
+    train : float
+        Training fraction used to create a split.
+    valid : float
+        Validation fraction; together with train it must leave a positive test fraction.
+
+    Returns
+    -------
+    None
+        Returns normally when both fractions are positive and their sum is less than one.
+
+    Raises
+    ------
+    ValueError
+        If fractions are nonpositive, non-finite, or sum to one or more.
+    """
+    if (
+        any(
+            isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v <= 0
+            for v in (train, valid)
+        )
+        or train + valid >= 1
+    ):
+        raise ValueError("Split ratios must be positive and sum to less than 1")
+
+
+def _positive_int(value, name, minimum=1):
+    """Validate an integer lower bound without accepting booleans.
+
+    Parameters
+    ----------
+    value : object
+        Value to validate or convert before constructing settings.
+    name : str
+        Name of the setting, registered component, or array being requested.
+    minimum : int, optional
+        Smallest accepted integer, inclusive.
+        Default: ``1``.
+
+    Returns
+    -------
+    None
+        Returns normally when the integer satisfies the lower bound.
+
+    Raises
+    ------
+    ValueError
+        If value is a boolean, is not an integer, or is below minimum.
+    """
+    if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+        raise ValueError(f"{name} must be an integer >= {minimum}")
+
+
 def load_config(path: str | Path | None = None) -> ExperimentSettings:
-    """Load experiment settings from YAML."""
-    path_config = Path(path) if path is not None else PATH_CONFIG_DEFAULT
-    return _load_config_cached(str(path_config.expanduser().resolve()))
+    """Load the new implementation's YAML schema. Each call reads the file afresh.
+
+    Parameters
+    ----------
+    path : str | Path | None, optional
+        Input or output filesystem path. Relative paths use the current working directory.
+        Default: ``None``.
+
+    Returns
+    -------
+    ExperimentSettings
+        Freshly parsed settings in the simplified Python structure.
+
+    Raises
+    ------
+    OSError
+        If the configuration file is unavailable.
+    yaml.YAMLError
+        If the YAML syntax is invalid.
+    ValueError
+        If a section, field, split ratio, seed, epoch count, or learning-rate setting is
+        invalid.
+
+    Examples
+    --------
+    >>> settings = load_config("configs/autoencoder.yaml")
+    >>> settings.autoencoder.model_name
+    'mlp_encoder_gru_decoder_vae'
+
+    Notes
+    -----
+    Only the new implementation's canonical YAML schema is accepted. The file is read on
+    every call; no cache is kept. Paths use the current working directory. TensorBoard
+    directories and run labels are derived from the parsed settings.
+    """
+    raw = _read_yaml(path or PATH_CONFIG_DEFAULT)
+    unknown = set(raw) - {"data", "paths", "runtime", "autoencoder", "training"}
+    if unknown:
+        raise ValueError(f"Unknown config sections: {sorted(unknown)}")
+    data = _mapping(
+        raw.get("data", {}),
+        "data",
+        {"path", "format", "representation_key", "split", "preprocessing"},
+    )
+    split = _mapping(data.pop("split", {}), "data.split")
+    preprocessing = _mapping(data.pop("preprocessing", {}), "data.preprocessing")
+    if set(split) - {"source", "train_ratio", "valid_ratio"}:
+        raise ValueError("Unknown data.split setting")
+    if set(preprocessing) - {"batch_adapter"}:
+        raise ValueError("Unknown data.preprocessing setting")
+    data_settings = _settings(
+        DataSettings,
+        "data",
+        **data,
+        split_source=split.get("source", "file_or_create"),
+        train_ratio=split.get("train_ratio", 0.8),
+        valid_ratio=split.get("valid_ratio", 0.1),
+        batch_adapter=preprocessing.get("batch_adapter", "token_index_batch_to_flat_one_hot"),
+    )
+    _validate_split(data_settings.train_ratio, data_settings.valid_ratio)
+    if data_settings.split_source not in ("file", "create", "file_or_create"):
+        raise ValueError("data.split.source must be file, create, or file_or_create")
+    model = _mapping(raw.get("autoencoder", {}), "autoencoder")
+    if set(model) - {"model", "params"}:
+        raise ValueError("Use autoencoder.model and autoencoder.params")
+    model_name = model.get("model", "mlp_encoder_gru_decoder_vae")
+    params = _mapping(model.get("params", {}), "autoencoder.params")
+    if model_name == "mlp_encoder_gru_decoder_vae":
+        params = (
+            dict(size_z=16, layers=[256, 128, 64], activation="relu", num_layers=1, hidden_size=128)
+            | params
+        )
+    training = _settings(
+        TrainingSettings, "training", **_mapping(raw.get("training", {}), "training")
+    )
+    _positive_int(training.batch_size, "training.batch_size")
+    _positive_int(training.num_epochs, "training.num_epochs")
+    rates = {}
+    for name in ("lr_enc", "lr_dec", "kld_alpha"):
+        value = getattr(training, name)
+        try:
+            numeric = float(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"training.{name} must be a number") from exc
+        if (
+            isinstance(value, bool)
+            or not math.isfinite(numeric)
+            or numeric < 0
+            or numeric == 0
+            and name != "kld_alpha"
+        ):
+            raise ValueError(f"Invalid training.{name}")
+        rates[name] = numeric
+    training = TrainingSettings(training.batch_size, training.num_epochs, **rates)
+    settings = _settings(
+        ExperimentSettings,
+        "experiment",
+        data=data_settings,
+        autoencoder=AutoencoderSettings(model_name, params),
+        training=training,
+        **_mapping(raw.get("paths", {}), "paths", {"path_model_save"}),
+        **_mapping(raw.get("runtime", {}), "runtime", {"seed", "device"}),
+    )
+    _positive_int(settings.seed, "runtime.seed", minimum=0)
+    if settings.seed > 2**32 - 1:
+        raise ValueError("runtime.seed must be <= 4294967295")
+    return settings
 
 
 def load_data_config(path: str | Path) -> DataWorkflowSettings:
-    """Load data-generation workflow settings from YAML."""
-    path_config = Path(path)
-    return _load_data_config_cached(str(path_config.expanduser().resolve()))
+    """Load the NHC generation settings from the canonical project YAML schema.
+
+    Parameters
+    ----------
+    path : str | Path
+        Input or output filesystem path. Relative paths use the current working directory.
+
+    Returns
+    -------
+    DataWorkflowSettings
+        Flat data-generation settings; paths remain relative to the working directory.
+
+    Raises
+    ------
+    OSError
+        If the configuration file is unavailable.
+    yaml.YAMLError
+        If the YAML syntax is invalid.
+    ValueError
+        If the dataset, split policy, seed, worker count, or validation setting is invalid.
+
+    Notes
+    -----
+    This loader configures data generation only; it does not enumerate molecules. The
+    remaining fraction after training and validation becomes the test split.
+    """
+    raw = _read_yaml(path)
+    unknown = set(raw) - {"dataset", "run_name", "paths", "runtime", "split", "validation"}
+    if unknown:
+        raise ValueError(f"Unknown config sections: {sorted(unknown)}")
+    paths = _mapping(raw.pop("paths", {}), "paths", {"path_output", "path_xyz_dir"})
+    runtime = _mapping(raw.pop("runtime", {}), "runtime", {"seed", "num_cores"})
+    split = _mapping(raw.pop("split", {}), "split", {"source", "train_ratio", "valid_ratio"})
+    if split.pop("source", "create") != "create":
+        raise ValueError("Data generation creates new split indices; use source: create")
+    validation = _mapping(raw.pop("validation", {}), "validation")
+    if set(validation) - {"roundtrip"}:
+        raise ValueError("Unknown validation setting")
+    raw.setdefault("run_name", f"nhc_seed{runtime.get('seed', 42)}")
+    settings = _settings(
+        DataWorkflowSettings,
+        "data generation",
+        **raw,
+        **paths,
+        **runtime,
+        **split,
+        validate_roundtrip=validation.get("roundtrip", True),
+    )
+    if settings.dataset != "nhc":
+        raise ValueError("Only dataset: nhc is supported")
+    _validate_split(settings.train_ratio, settings.valid_ratio)
+    _positive_int(settings.seed, "runtime.seed", minimum=0)
+    if settings.seed > 2**32 - 1:
+        raise ValueError("runtime.seed must be <= 4294967295")
+    if settings.num_cores is not None:
+        _positive_int(settings.num_cores, "runtime.num_cores")
+    if not isinstance(settings.validate_roundtrip, bool):
+        raise ValueError("validation.roundtrip must be a boolean")
+    return settings
 
 
 def resolve_device(device: str):
-    """Resolve ``auto``, ``cpu``, ``cuda`` or ``mps`` to a ``torch.device``."""
+    """Resolve a device label without allocating model tensors.
+
+    Parameters
+    ----------
+    device : str
+        PyTorch device or device label. The label auto selects CUDA, then MPS, then CPU.
+
+    Returns
+    -------
+    torch.device
+        Resolved device descriptor; explicit device requests are not availability-checked
+        here.
+
+    Notes
+    -----
+    For auto selection the preference is CUDA, MPS, then CPU. An explicit device label is
+    converted directly, so actual device availability may fail later when tensors are
+    allocated.
+    """
     import torch
 
-    if device != "auto":
-        return torch.device(device)
-    if torch.cuda.is_available():
-        return torch.device("cuda")
-    if torch.backends.mps.is_available():
-        return torch.device("mps")
-    return torch.device("cpu")
-
-
-@lru_cache(maxsize=None)
-def _load_config_cached(path: str) -> ExperimentSettings:
-    raw = _read_yaml_mapping(Path(path))
-    return _build_settings(raw)
-
-
-@lru_cache(maxsize=None)
-def _load_data_config_cached(path: str) -> DataWorkflowSettings:
-    raw = _read_yaml_mapping(Path(path))
-    return _build_data_workflow_settings(raw)
-
-
-def _read_yaml_mapping(path: Path) -> dict[str, Any]:
-    text = path.read_text(encoding="utf-8")
-    try:
-        import yaml
-    except ModuleNotFoundError:
-        data = _read_simple_yaml_mapping(text)
-    else:
-        data = yaml.safe_load(text) or {}
-
-    if not isinstance(data, dict):
-        raise ValueError(f"Expected a YAML mapping in {path}")
-    return data
-
-
-def _build_settings(raw: dict[str, Any]) -> ExperimentSettings:
-    data = _as_mapping(raw.get("data", {}), "data")
-    paths = raw.get("paths", {})
-    runtime = raw.get("runtime", {})
-    autoencoder = raw.get("autoencoder", {})
-    training = raw.get("training", {})
-    split = _as_mapping(data.get("split", {}), "data.split")
-    preprocessing = _as_mapping(
-        data.get("preprocessing", {}),
-        "data.preprocessing",
-    )
-
-    return ExperimentSettings(
-        data=DataSettings(
-            path=str(
-                data.get(
-                    "path",
-                    "./practice/representations/autoencoder_representations.npz",
-                )
-            ),
-            format=str(data.get("format", "token_indices_npz")),
-            representation_key=_optional_str(
-                data.get("representation_key", "token_indices")
-            ),
-            split=DataSplitSettings(
-                source=str(split.get("source", "file_or_create")),
-                train_ratio=float(split.get("train_ratio", 0.8)),
-                valid_ratio=float(split.get("valid_ratio", 0.1)),
-            ),
-            preprocessing=DataPreprocessingSettings(
-                batch_adapter=_optional_str(
-                    preprocessing.get(
-                        "batch_adapter",
-                        "token_index_batch_to_flat_one_hot",
-                    )
-                ),
-            ),
-        ),
-        paths=PathSettings(
-            path_model_save=str(
-                paths.get("path_model_save", "./practice/autoencoder_model.pt")
-            ),
-        ),
-        runtime=RuntimeSettings(
-            seed=int(runtime.get("seed", 42)),
-            device=str(runtime.get("device", "auto")),
-        ),
-        autoencoder=AutoencoderSettings(
-            model_name=str(
-                autoencoder.get("model", "mlp_encoder_gru_decoder_vae")
-            ),
-            params=_build_autoencoder_params(autoencoder),
-        ),
-        training=TrainingSettings(
-            batch_size=int(training.get("batch_size", 256)),
-            num_epochs=int(training.get("num_epochs", 100)),
-            lr_enc=float(training.get("lr_enc", 0.001)),
-            lr_dec=float(training.get("lr_dec", 0.001)),
-            kld_alpha=float(training.get("kld_alpha", 1.0)),
-        ),
-    )
-
-
-def _build_data_workflow_settings(raw: dict[str, Any]) -> DataWorkflowSettings:
-    paths = _as_mapping(raw.get("paths", {}), "paths")
-    runtime = _as_mapping(raw.get("runtime", {}), "runtime")
-    split = _as_mapping(raw.get("split", {}), "split")
-    validation = _as_mapping(raw.get("validation", {}), "validation")
-
-    dataset = str(raw.get("dataset", "nhc"))
-    seed = int(runtime.get("seed", 42))
-    run_name = str(raw.get("run_name", f"{dataset}_seed{seed}"))
-    num_cores = runtime.get("num_cores", None)
-
-    return DataWorkflowSettings(
-        dataset=dataset,
-        run_name=run_name,
-        paths=DataWorkflowPathSettings(
-            path_output=str(
-                paths.get(
-                    "path_output",
-                    "./practice/representations/nhc_ligand_representations.npz",
-                )
-            ),
-            path_xyz_dir=_optional_str(paths.get("path_xyz_dir", "./practice/xyz/")),
-        ),
-        runtime=DataWorkflowRuntimeSettings(
-            seed=seed,
-            num_cores=None if num_cores is None else int(num_cores),
-        ),
-        split=DataSplitSettings(
-            source=str(split.get("source", "create")),
-            train_ratio=float(split.get("train_ratio", 0.8)),
-            valid_ratio=float(split.get("valid_ratio", 0.1)),
-        ),
-        validate_roundtrip=bool(validation.get("roundtrip", True)),
-    )
-
-
-def _as_mapping(value: Any, name: str) -> dict[str, Any]:
-    if value is None:
-        return {}
-    if not isinstance(value, dict):
-        raise ValueError(f"{name} must be a YAML mapping.")
-    return value
-
-
-def _optional_str(value: Any) -> str | None:
-    if value is None:
-        return None
-    return str(value)
-
-
-def _build_autoencoder_params(autoencoder: dict[str, Any]) -> dict[str, Any]:
-    raw_params = autoencoder.get("params")
-    if raw_params is None:
-        params: dict[str, Any] = {
-            "size_z": autoencoder.get("latent_dim", 16),
-            "layers": autoencoder.get("layers", [256, 128, 64]),
-            "activation": autoencoder.get("activation", "relu"),
-            "num_layers": autoencoder.get("gru_stack", 1),
-            "hidden_size": autoencoder.get("gru_neurons", 128),
-        }
-    elif isinstance(raw_params, dict):
-        params = dict(raw_params)
-    else:
-        raise ValueError("autoencoder.params must be a YAML mapping.")
-
-    _rename_param(params, old_name="latent_dim", new_name="size_z")
-    _rename_param(params, old_name="gru_stack", new_name="num_layers")
-    _rename_param(params, old_name="gru_neurons", new_name="hidden_size")
-    return _normalize_autoencoder_params(params)
-
-
-def _rename_param(params: dict[str, Any], old_name: str, new_name: str) -> None:
-    if old_name in params and new_name not in params:
-        params[new_name] = params.pop(old_name)
-
-
-def _normalize_autoencoder_params(params: dict[str, Any]) -> dict[str, Any]:
-    normalized = dict(params)
-    if "layers" in normalized:
-        normalized["layers"] = _as_int_list(normalized["layers"])
-    for key in (
-        "size_z",
-        "num_layers",
-        "hidden_size",
-        "size_output",
-        "size_s",
-        "size_x",
-    ):
-        if key in normalized and normalized[key] is not None:
-            normalized[key] = int(normalized[key])
-    return normalized
-
-
-def _as_int_list(value: Any) -> list[int]:
-    if value is None:
-        return []
-    return [int(item) for item in value]
-
-
-def _format_run_value(value: Any) -> str:
-    if isinstance(value, float):
-        return f"{value:g}"
-    return str(value)
-
-
-def _read_simple_yaml_mapping(text: str) -> dict[str, Any]:
-    """Parse the small YAML subset used by project config files.
-
-    This keeps the project runnable in environments where PyYAML is not
-    installed. It supports nested mappings, inline or block lists and scalar
-    values.
-    """
-    text = _inline_block_lists(text)
-    root: dict[str, Any] = {}
-    stack: list[tuple[int, dict[str, Any]]] = [(-1, root)]
-
-    for raw_line in text.splitlines():
-        line = raw_line.split("#", 1)[0].rstrip()
-        if not line.strip():
-            continue
-
-        indent = len(line) - len(line.lstrip(" "))
-        key, sep, value = line.strip().partition(":")
-        if sep != ":":
-            raise ValueError(f"Unsupported YAML line: {raw_line}")
-
-        while indent <= stack[-1][0]:
-            stack.pop()
-        parent = stack[-1][1]
-
-        value = value.strip()
-        if not value:
-            child: dict[str, Any] = {}
-            parent[key] = child
-            stack.append((indent, child))
-        else:
-            parent[key] = _parse_scalar(value)
-
-    return root
-
-
-def _inline_block_lists(text: str) -> str:
-    lines = text.splitlines()
-    normalized: list[str] = []
-    index = 0
-
-    while index < len(lines):
-        line = lines[index]
-        content = line.split("#", 1)[0].rstrip()
-        if not content.strip() or not content.strip().endswith(":"):
-            normalized.append(line)
-            index += 1
-            continue
-
-        indent = len(content) - len(content.lstrip(" "))
-        items: list[str] = []
-        lookahead = index + 1
-        while lookahead < len(lines):
-            item_line = lines[lookahead]
-            item_content = item_line.split("#", 1)[0].rstrip()
-            if not item_content.strip():
-                lookahead += 1
-                continue
-            item_indent = len(item_content) - len(item_content.lstrip(" "))
-            item_text = item_content.strip()
-            if item_indent <= indent or not item_text.startswith("- "):
-                break
-            items.append(item_text[2:].strip())
-            lookahead += 1
-
-        if items:
-            normalized.append(f"{content} [{', '.join(items)}]")
-            index = lookahead
-        else:
-            normalized.append(line)
-            index += 1
-
-    return "\n".join(normalized)
-
-
-def _parse_scalar(value: str) -> Any:
-    if value in {"null", "None", "~"}:
-        return None
-    if value in {"true", "True"}:
-        return True
-    if value in {"false", "False"}:
-        return False
-    if value.startswith("[") and value.endswith("]"):
-        inner = value[1:-1].strip()
-        if not inner:
-            return []
-        return [_parse_scalar(item.strip()) for item in inner.split(",")]
-    if (
-        (value.startswith('"') and value.endswith('"'))
-        or (value.startswith("'") and value.endswith("'"))
-    ):
-        return value[1:-1]
-
-    try:
-        return int(value)
-    except ValueError:
-        pass
-
-    try:
-        return float(value)
-    except ValueError:
-        return value
-
-
-__all__ = [
-    "AutoencoderSettings",
-    "PATH_CONFIG_DEFAULT",
-    "DataWorkflowPathSettings",
-    "DataWorkflowRuntimeSettings",
-    "DataWorkflowSettings",
-    "DataPreprocessingSettings",
-    "DataSettings",
-    "DataSplitSettings",
-    "ExperimentSettings",
-    "PathSettings",
-    "RuntimeSettings",
-    "TrainingSettings",
-    "load_config",
-    "load_data_config",
-    "resolve_device",
-]
+    if device == "auto":
+        device = (
+            "cuda"
+            if torch.cuda.is_available()
+            else "mps"
+            if torch.backends.mps.is_available()
+            else "cpu"
+        )
+    return torch.device(device)
