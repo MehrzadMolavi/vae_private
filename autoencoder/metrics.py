@@ -33,6 +33,13 @@ def cross_entropy(logits: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
     return -log_probs[row_idx, target].mean()
 
 
+def _real_token_mask(batch_x: torch.Tensor, logits: torch.Tensor) -> torch.Tensor:
+    """Identify non-padding target rows and check reconstruction dimensions."""
+    if batch_x.ndim != 3 or batch_x.shape != logits.shape or batch_x.shape[-1] == 0:
+        raise ValueError("Targets and logits must have matching (batch, sequence, vocabulary) shapes")
+    return batch_x.ne(0).any(dim=-1)
+
+
 def compute_elbo(
     batch_x: torch.Tensor,
     logits: torch.Tensor,
@@ -42,7 +49,7 @@ def compute_elbo(
 ) -> torch.Tensor:
     """Compute the VAE evidence lower bound loss.
 
-    The reconstruction term is categorical cross-entropy over token positions.
+    The reconstruction term is categorical cross-entropy over real token positions.
     The KL term compares the approximate posterior ``q(z | x)`` against a
     standard normal prior.
 
@@ -66,13 +73,16 @@ def compute_elbo(
 
     Notes
     -----
-    The supplied implementation converts one-hot targets using argmax. An all-zero padding
-    row therefore becomes target class zero and is included in reconstruction loss. This
-    documentation records the existing objective; no padding mask is introduced.
+    All-zero target rows represent padding and do not contribute to reconstruction loss
+    or its gradients. A batch containing only padding has zero reconstruction loss; its
+    KL term is still computed normally.
     """
+    mask = _real_token_mask(batch_x, logits).reshape(-1)
     inp = logits.reshape(-1, logits.shape[2])
-    target = batch_x.reshape(-1, batch_x.shape[2]).argmax(1)
-    recon_loss = cross_entropy(inp, target)
+    target = batch_x.reshape(-1, batch_x.shape[2])[mask].argmax(1)
+    real_logits = inp[mask]
+    # An empty sum is differentiable and gives zero gradients for all padding logits.
+    recon_loss = cross_entropy(real_logits, target) if target.numel() else real_logits.sum()
     kld = -0.5 * torch.mean(1.0 + log_vars - mus.pow(2) - log_vars.exp())
     return recon_loss + kld_alpha * kld
 
@@ -90,16 +100,18 @@ def compute_recon_quality(batch_x: torch.Tensor, logits: torch.Tensor) -> float:
     Returns
     -------
     float
-        Percentage of token positions whose highest-logit prediction matches the one-hot
-        target token.
+        Percentage of real token positions whose highest-logit prediction matches the
+        one-hot target token. Returns zero when there are no real tokens.
 
     Notes
     -----
-    Accuracy is computed over all sequence positions, including all-zero target padding
-    rows, which argmax maps to token zero. The result is not whole-molecule exact-match
-    accuracy.
+    All-zero target rows are padding and are excluded from the score. This remains token
+    accuracy rather than whole-molecule exact-match accuracy.
     """
-    pred_idx = logits.reshape(-1, logits.shape[2]).argmax(1)
-    true_idx = batch_x.reshape(-1, batch_x.shape[2]).argmax(1)
-    quality = 100.0 * (pred_idx == true_idx).float().mean()
+    mask = _real_token_mask(batch_x, logits)
+    if not mask.any():
+        return 0.0
+    pred_idx = logits.argmax(dim=-1)
+    true_idx = batch_x.argmax(dim=-1)
+    quality = 100.0 * (pred_idx == true_idx)[mask].float().mean()
     return quality.item()

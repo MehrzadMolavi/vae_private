@@ -11,6 +11,8 @@ import yaml
 from cli import main
 from config import load_config, load_data_config
 from autoencoder.models import build_autoencoder_model
+from autoencoder.metrics import compute_elbo, compute_recon_quality
+from autoencoder.trainer import AutoencoderTrainer, AutoencoderTrainingConfig
 from preprocessing import load_autoencoder_dataset
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -184,3 +186,121 @@ def test_cli_reports_bad_configuration(tmp_path, capsys):
         main(["nhc", "train", "--config", path])
     assert error.value.code == 2
     assert "C2MCI error" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "splits, message",
+    [
+        (([0, 1], [1], [2]), "overlap"),
+        (([0, 1], [2], [1]), "overlap"),
+        (([0], [1, 2], [2]), "overlap"),
+        (([0, 0], [1], [2]), "duplicate"),
+        (([0], [1, 1], [2]), "duplicate"),
+        (([0], [1], [2, 2]), "duplicate"),
+        (([0], [1], [12]), "outside"),
+        (([0], [1.5], [2]), "integer"),
+        (([0], [[1]], [2]), "one-dimensional"),
+    ],
+)
+def test_invalid_saved_splits_are_rejected(tmp_path, splits, message):
+    path = tmp_path / "invalid_splits.npz"
+    np.savez(
+        path,
+        token_indices=np.zeros((12, 2), dtype=np.int16),
+        vocab_size=2,
+        train_indices=splits[0],
+        valid_indices=splits[1],
+        test_indices=splits[2],
+    )
+    with pytest.raises(ValueError, match=message):
+        load_autoencoder_dataset(path, 42, split_source="file")
+
+
+def test_valid_saved_splits_preserve_order_and_allow_unused_rows(tmp_path):
+    path = tmp_path / "selected_splits.npz"
+    np.savez(
+        path,
+        token_indices=np.zeros((6, 2), dtype=np.int16),
+        vocab_size=2,
+        train_indices=[2, 0],
+        valid_indices=[3],
+        test_indices=[1],
+    )
+    dataset = load_autoencoder_dataset(path, 42, split_source="file")
+    assert dataset.indices_train == [2, 0]
+    assert dataset.indices_valid == [3]
+    assert dataset.indices_test == [1]
+
+
+def test_padding_has_no_effect_on_reconstruction_loss_or_gradient():
+    targets = torch.tensor([[[1., 0., 0.], [0., 1., 0.], [0., 0., 0.]]])
+    logits = torch.tensor([[[2., 0., -1.], [1., 3., 0.], [-100., 100., 0.]]], requires_grad=True)
+    mu = torch.tensor([[1., -1.]])
+    log_var = torch.zeros_like(mu)
+    loss = compute_elbo(targets, logits, mu, log_var, kld_alpha=0.3)
+    # Two real targets, with KL = 0.5 for these means and unit variances.
+    expected = torch.nn.functional.cross_entropy(logits[0, :2], torch.tensor([0, 1])) + 0.15
+    torch.testing.assert_close(loss, expected)
+    loss.backward()
+    assert torch.count_nonzero(logits.grad[0, :2]) > 0
+    assert torch.count_nonzero(logits.grad[0, 2]) == 0
+
+
+def test_padding_does_not_inflate_token_accuracy():
+    targets = torch.tensor([[[1., 0.], [0., 1.], [0., 0.], [0., 0.]]])
+    logits = torch.tensor([[[10., 0.], [10., 0.], [10., 0.], [10., 0.]]])
+    assert compute_recon_quality(targets, logits) == 50.0
+    logits[:, 2:] = torch.tensor([0., 10.])
+    assert compute_recon_quality(targets, logits) == 50.0
+
+
+def test_all_padding_has_finite_loss_and_no_reconstruction_gradient():
+    targets = torch.zeros(1, 2, 3)
+    logits = torch.randn(1, 2, 3, requires_grad=True)
+    loss = compute_elbo(targets, logits, torch.ones(1, 2), torch.zeros(1, 2), kld_alpha=0.3)
+    torch.testing.assert_close(loss, torch.tensor(0.15))
+    loss.backward()
+    assert torch.count_nonzero(logits.grad) == 0
+    assert compute_recon_quality(targets, logits) == 0.0
+
+
+def make_trainer(tmp_path, epochs):
+    model = build_autoencoder_model(
+        "mlp_encoder_gru_decoder_vae",
+        size_x=4, size_output=2, size_s=2, size_z=2,
+        layers=[4], hidden_size=4, num_layers=1,
+    )
+    config = AutoencoderTrainingConfig(
+        size_s=2, size_v=2, num_epochs=epochs,
+        lr_enc=0.001, lr_dec=0.001, kld_alpha=1.0,
+        device="cpu", log_dir=str(tmp_path / "logs"),
+    )
+    return AutoencoderTrainer(model, config)
+
+
+@pytest.mark.parametrize("epochs, reports", [(1, [1]), (3, [3]), (10, [10]), (11, [10, 11])])
+def test_validation_includes_final_epoch(tmp_path, epochs, reports):
+    trainer = make_trainer(tmp_path, epochs)
+    with (
+        patch.object(trainer, "_train_epoch", return_value=0.25),
+        patch.object(trainer, "evaluate_quality", return_value=75.0) as evaluate,
+    ):
+        result = trainer.fit([], [])
+    assert result.history["report_epoch"] == reports
+    assert result.history["valid_quality"] == [75.0] * len(reports)
+    assert evaluate.call_count == 2 * len(reports)
+
+
+def test_validation_accuracy_weights_real_tokens_across_batches(tmp_path):
+    from types import SimpleNamespace
+
+    trainer = make_trainer(tmp_path, epochs=1)
+    first = torch.tensor([[[1., 0.], [0., 1.]], [[0., 1.], [1., 0.]]])
+    last = torch.tensor([[[0., 1.], [0., 0.]]])
+    batches = [
+        (first, SimpleNamespace(logits=first * 10)),
+        (last, SimpleNamespace(logits=torch.tensor([[[10., 0.], [10., 0.]]]))),
+    ]
+    with patch.object(trainer, "_run_model_on_batch", side_effect=batches):
+        # Four correct tokens in the first batch, one incorrect token in the last.
+        assert trainer.evaluate_quality([None, None]) == 80.0

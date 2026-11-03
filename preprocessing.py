@@ -476,7 +476,12 @@ def _read_index_list(payload, key: str) -> list[int]:
     list[int]
         Stored split array converted to integer row indices.
     """
-    return np.asarray(payload[key], dtype=np.int64).tolist()
+    indices = np.asarray(payload[key])
+    if indices.ndim != 1:
+        raise ValueError(f"{key} must be a one-dimensional integer array")
+    if indices.size and not np.issubdtype(indices.dtype, np.integer):
+        raise ValueError(f"{key} must contain integer indices")
+    return indices.astype(np.int64).tolist()
 
 
 def _validate_split_indices(
@@ -485,7 +490,7 @@ def _validate_split_indices(
     indices_test: list[int],
     num_samples: int,
 ) -> None:
-    """Check training-set presence and split index bounds.
+    """Check that split indices are in bounds, unique, and disjoint.
 
     Parameters
     ----------
@@ -501,16 +506,17 @@ def _validate_split_indices(
     Returns
     -------
     None
-        Returns after checking a nonempty training split and index bounds.
+        Returns after checking a nonempty training split, bounds, duplicates, and overlap.
 
     Notes
     -----
-    This function checks bounds and that training is nonempty. It does not check overlap,
-    duplicate indices, complete coverage, or nonempty validation/test subsets.
+    Unused rows and empty validation/test subsets are allowed. The same row index may
+    appear only once across all three splits.
     """
     if not indices_train:
         raise ValueError("Training split must contain at least one sample.")
 
+    seen = set()
     for split_name, split_indices in (
         ("train_indices", indices_train),
         ("valid_indices", indices_valid),
@@ -521,6 +527,15 @@ def _validate_split_indices(
             raise ValueError(
                 f"{split_name} contains indices outside [0, {num_samples}): {invalid[:5]}"
             )
+        unique_indices = set(split_indices)
+        if len(unique_indices) != len(split_indices):
+            raise ValueError(f"{split_name} contains duplicate indices")
+        overlap = seen.intersection(unique_indices)
+        if overlap:
+            raise ValueError(
+                f"{split_name} overlaps another split at indices: {sorted(overlap)[:5]}"
+            )
+        seen.update(unique_indices)
 
 
 def _read_symbol_to_index(

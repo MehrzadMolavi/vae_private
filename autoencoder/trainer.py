@@ -198,8 +198,8 @@ class AutoencoderTrainer:
 
         Notes
         -----
-        Validation is performed every report_every epochs. Patience counts reports rather than
-        epochs, and early stopping additionally requires best validation quality to exceed
+        Validation is performed every report_every epochs and at the final epoch. Patience
+        counts reports rather than epochs, and early stopping requires best quality to exceed
         early_stopping_min_quality. The final model is returned; best-validation weights are not
         restored. TensorBoard logging is always created by this trainer.
         """
@@ -222,7 +222,7 @@ class AutoencoderTrainer:
                 history["loss"].append(avg_loss)
                 writer.add_scalar("Loss/train", avg_loss, epoch)
 
-                if epoch % self.config.report_every != 0:
+                if epoch % self.config.report_every != 0 and epoch != self.config.num_epochs:
                     continue
 
                 train_quality = self.evaluate_quality(
@@ -264,7 +264,7 @@ class AutoencoderTrainer:
         return AutoencoderTrainingResult(model=self.model, history=history)
 
     def evaluate_quality(self, loader, max_batches: int | None = None) -> float:
-        """Return average reconstruction quality for a data loader.
+        """Return reconstruction quality for a data loader.
 
         Parameters
         ----------
@@ -277,27 +277,34 @@ class AutoencoderTrainer:
         Returns
         -------
         float
-            Mean reconstruction score across the evaluated batches.
+            Reconstruction score across evaluated batches, or zero for no real tokens.
 
         Notes
         -----
-        The supplied trainer averages batch scores equally. Uneven final batches are not
-        weighted by token or sample count.
+        The default token accuracy is weighted by the number of non-padding tokens in each
+        batch. Custom metric functions retain equal batch weighting.
         """
         self.model.eval()
         total_quality = 0.0
+        total_weight = 0
         num_batches = 0
 
         with torch.no_grad():
             for batch in loader:
                 batch_x, output = self._run_model_on_batch(batch)
-                total_quality += self.metric_fn(batch_x, output.logits)
+                weight = (
+                    batch_x.ne(0).any(dim=-1).sum().item()
+                    if self.metric_fn is compute_recon_quality else 1
+                )
+                if weight:
+                    total_quality += self.metric_fn(batch_x, output.logits) * weight
+                    total_weight += weight
                 num_batches += 1
 
                 if max_batches is not None and num_batches >= max_batches:
                     break
 
-        return total_quality / max(1, num_batches)
+        return total_quality / max(1, total_weight)
 
     def _train_epoch(self, train_loader, epoch: int) -> float:
         """Optimize the model for one pass over the training loader.
