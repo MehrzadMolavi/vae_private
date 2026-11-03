@@ -15,13 +15,17 @@ __all__ = [
 def cross_entropy(logits: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
     """Compute mean categorical cross-entropy from unnormalized logits.
 
-    Args:
-        logits: Unnormalized class scores with shape ``(N, size_v)``, where
-            ``N`` is the number of token positions and ``size_v`` is the
-            vocabulary size.
-        target: Integer target class indices with shape ``(N,)``.
+    Parameters
+    ----------
+    logits : torch.Tensor
+        Unnormalized class scores with shape ``(N, size_v)``, where ``N`` is the number of
+        token positions and ``size_v`` is the vocabulary size.
+    target : torch.Tensor
+        Integer target class indices with shape ``(N,)``.
 
-    Returns:
+    Returns
+    -------
+    torch.Tensor
         Scalar tensor containing the mean cross-entropy loss.
     """
     log_probs = logits - torch.logsumexp(logits, dim=1, keepdim=True)
@@ -42,16 +46,29 @@ def compute_elbo(
     The KL term compares the approximate posterior ``q(z | x)`` against a
     standard normal prior.
 
-    Args:
-        batch_x: One-hot encoded target batch with shape ``(size_b, size_s, size_v)``.
-        logits: Decoder output logits with shape ``(size_b, size_s, size_v)``.
-        mus: Mean of the approximate posterior with shape ``(size_b, size_z)``.
-        log_vars: Log variance of the approximate posterior with shape ``(size_b, size_z)``.
-        kld_alpha: Weight applied to the KL divergence term.
+    Parameters
+    ----------
+    batch_x : torch.Tensor
+        One-hot encoded target batch with shape ``(size_b, size_s, size_v)``.
+    logits : torch.Tensor
+        Decoder output logits with shape ``(size_b, size_s, size_v)``.
+    mus : torch.Tensor
+        Mean of the approximate posterior with shape ``(size_b, size_z)``.
+    log_vars : torch.Tensor
+        Log variance of the approximate posterior with shape ``(size_b, size_z)``.
+    kld_alpha : float
+        Weight applied to the KL divergence term.
 
-    Returns:
-        Scalar tensor containing reconstruction loss plus weighted KL
-        divergence.
+    Returns
+    -------
+    torch.Tensor
+        Scalar tensor containing reconstruction loss plus weighted KL divergence.
+
+    Notes
+    -----
+    The supplied implementation converts one-hot targets using argmax. An all-zero padding
+    row therefore becomes target class zero and is included in reconstruction loss. This
+    documentation records the existing objective; no padding mask is introduced.
     """
     inp = logits.reshape(-1, logits.shape[2])
     target = batch_x.reshape(-1, batch_x.shape[2]).argmax(1)
@@ -63,13 +80,24 @@ def compute_elbo(
 def compute_recon_quality(batch_x: torch.Tensor, logits: torch.Tensor) -> float:
     """Compute token-level reconstruction accuracy as a percentage.
 
-    Args:
-        batch_x: One-hot encoded target batch with shape ``(size_b, size_s, size_v)``.
-        logits: Decoder output logits with shape ``(size_b, size_s, size_v)``.
+    Parameters
+    ----------
+    batch_x : torch.Tensor
+        One-hot encoded target batch with shape ``(size_b, size_s, size_v)``.
+    logits : torch.Tensor
+        Decoder output logits with shape ``(size_b, size_s, size_v)``.
 
-    Returns:
-        Percentage of token positions whose highest-logit prediction matches
-        the one-hot target token.
+    Returns
+    -------
+    float
+        Percentage of token positions whose highest-logit prediction matches the one-hot
+        target token.
+
+    Notes
+    -----
+    Accuracy is computed over all sequence positions, including all-zero target padding
+    rows, which argmax maps to token zero. The result is not whole-molecule exact-match
+    accuracy.
     """
     pred_idx = logits.reshape(-1, logits.shape[2]).argmax(1)
     true_idx = batch_x.reshape(-1, batch_x.shape[2]).argmax(1)

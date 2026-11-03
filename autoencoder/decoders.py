@@ -14,7 +14,12 @@ __all__ = [
 
 
 class GRUDecoder(BaseDecoder):
-    """GRU decoder that maps latent points to per-token logits."""
+    """GRU decoder that maps latent points to per-token logits.
+
+    Notes
+    -----
+    See the constructor and methods for initialization and operation contracts.
+    """
 
     decoder_name = "latent_gru_decoder"
 
@@ -32,12 +37,19 @@ class GRUDecoder(BaseDecoder):
         ``(size_s, size_b, size_z)`` and the GRU output shape is
         ``(size_s, size_b, hidden_size)``.
 
-        Args:
-            size_z: Size of the latent space, used as the GRU ``input_size``.
-            hidden_size: Hidden size of each GRU layer.
-            num_layers: Number of GRU recurrent layers.
-            size_output: Number of logits per time step, usually the vocabulary size ``size_v``.
-            size_s: Optional default number of sequence positions to decode.
+        Parameters
+        ----------
+        size_z : int
+            Size of the latent space, used as the GRU ``input_size``.
+        hidden_size : int
+            Hidden size of each GRU layer.
+        num_layers : int
+            Number of GRU recurrent layers.
+        size_output : int
+            Number of logits per time step, usually the vocabulary size ``size_v``.
+        size_s : int | None, optional
+            Optional default number of sequence positions to decode.
+            Default: ``None``.
         """
         super().__init__(size_s=size_s)
         self.latent_dimension = size_z
@@ -58,10 +70,15 @@ class GRUDecoder(BaseDecoder):
     def init_hidden(self, batch_size: int = 1) -> torch.Tensor:
         """Create an all-zero starting hidden state for the GRU.
 
-        Args:
-            batch_size: Number of samples in the batch.
+        Parameters
+        ----------
+        batch_size : int, optional
+            Number of samples in the batch.
+            Default: ``1``.
 
-        Returns:
+        Returns
+        -------
+        torch.Tensor
             Initial hidden state with shape ``(num_layers, batch_size, hidden_size)``.
         """
         w = next(self.parameters())
@@ -78,14 +95,18 @@ class GRUDecoder(BaseDecoder):
         passed through the GRU. ``target_tokens`` is used only to determine that
         length; its token values do not condition the decoding.
 
-        Args:
-            batch_z: Batch of latent vectors with shape ``(size_b, size_z)``.
-            target_tokens: Optional target sequence with shape
-                ``(size_b, size_s)`` used to infer the output length. When
-                omitted, the decoder's configured default sequence length is
-                used.
+        Parameters
+        ----------
+        batch_z : torch.Tensor
+            Batch of latent vectors with shape ``(size_b, size_z)``.
+        target_tokens : torch.Tensor | None, optional
+            Optional target sequence with shape ``(size_b, size_s)`` used to infer the output
+            length. When omitted, the decoder's configured default sequence length is used.
+            Default: ``None``.
 
-        Returns:
+        Returns
+        -------
+        torch.Tensor
             Logits with shape ``(size_b, size_s, size_output)``.
         """
         # TODO: Consider removing target_tokens from the forward method

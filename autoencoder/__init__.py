@@ -35,6 +35,23 @@ __all__ = sorted(_LAZY_EXPORTS)
 
 
 def __getattr__(name: str):
+    """Resolve a lazily exported autoencoder API object.
+
+    Parameters
+    ----------
+    name : str
+        Name of the setting, registered component, or array being requested.
+
+    Returns
+    -------
+    object
+        Requested public export, imported lazily from its owning module.
+
+    Raises
+    ------
+    AttributeError
+        If name is not a public lazy export.
+    """
     if name not in _LAZY_EXPORTS:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
     module = import_module(_LAZY_EXPORTS[name])

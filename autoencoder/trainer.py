@@ -26,20 +26,40 @@ __all__ = [
 class AutoencoderTrainingConfig:
     """Settings used by the generic autoencoder trainer.
 
-    Attributes:
-        size_s: Maximum sequence length.
-        size_v: Vocabulary size.
-        num_epochs: Maximum number of training epochs.
-        lr_enc: Encoder learning rate.
-        lr_dec: Decoder learning rate.
-        kld_alpha: Weight applied to the KL-divergence term.
-        device: Torch device used for training.
-        log_dir: Optional TensorBoard log directory.
-        report_every: Epoch interval for reconstruction-quality reporting.
-        grad_clip_norm: Optional gradient clipping norm.
-        early_stopping_patience: Number of reporting steps without improvement.
-        early_stopping_min_quality: Minimum quality before early stopping applies.
-        train_quality_batches: Number of training batches used for quality checks.
+    Parameters
+    ----------
+    size_s : int
+        Maximum sequence length.
+    size_v : int
+        Vocabulary size.
+    num_epochs : int
+        Maximum number of training epochs.
+    lr_enc : float
+        Encoder learning rate.
+    lr_dec : float
+        Decoder learning rate.
+    kld_alpha : float
+        Weight applied to the KL-divergence term.
+    device : Any
+        Torch device used for training.
+    log_dir : str | None, optional
+        Optional TensorBoard log directory.
+        Default: ``None``.
+    report_every : int, optional
+        Epoch interval for reconstruction-quality reporting.
+        Default: ``10``.
+    grad_clip_norm : float | None, optional
+        Optional gradient clipping norm.
+        Default: ``0.5``.
+    early_stopping_patience : int | None, optional
+        Number of reporting steps without improvement.
+        Default: ``20``.
+    early_stopping_min_quality : float, optional
+        Minimum quality before early stopping applies.
+        Default: ``60.0``.
+    train_quality_batches : int, optional
+        Number of training batches used for quality checks.
+        Default: ``5``.
     """
 
     size_s: int
@@ -59,7 +79,16 @@ class AutoencoderTrainingConfig:
 
 @dataclass
 class AutoencoderTrainingResult:
-    """Model and logged values produced by a training run."""
+    """Model and logged values produced by a training run.
+
+    Parameters
+    ----------
+    model : BaseAutoencoder
+        Composed autoencoder implementing the BaseAutoencoder interface.
+    history : dict[str, list[float | int]], optional
+        Recorded epoch, loss, reporting epoch, training quality, and validation quality
+        series.
+    """
 
     model: BaseAutoencoder
     history: dict[str, list[float | int]] = field(default_factory=dict)
@@ -77,7 +106,18 @@ MetricFn = Callable[[torch.Tensor, torch.Tensor], float]
 
 
 def set_seed(seed: int) -> None:
-    """Seed Python, NumPy and PyTorch RNGs so a full run is reproducible."""
+    """Seed Python, NumPy and PyTorch RNGs so a full run is reproducible.
+
+    Parameters
+    ----------
+    seed : int
+        Seed for reproducible data splits and Python, NumPy, and PyTorch random generators.
+
+    Returns
+    -------
+    None
+        Seeds Python, NumPy, PyTorch CPU and, when available, CUDA generators.
+    """
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
@@ -86,7 +126,12 @@ def set_seed(seed: int) -> None:
 
 
 class AutoencoderTrainer:
-    """Train and evaluate a full autoencoder model."""
+    """Train and evaluate a full autoencoder model.
+
+    Notes
+    -----
+    See the constructor and methods for initialization and operation contracts.
+    """
 
     def __init__(
         self,
@@ -99,21 +144,31 @@ class AutoencoderTrainer:
     ) -> None:
         """Initialize a trainer for a full autoencoder model.
 
-        Args:
-            model: Autoencoder model to train.
-            config: Autoencoder training configuration.
-            optimizer: Optional optimizer. If not provided, an Adam optimizer is built.
-            batch_adapter: Optional function to convert a raw batch into model
-                input, target, and target tokens. If not provided, the trainer
-                expects batches to be tuples of ``(model_input, target,
-                target_tokens)``.
-            loss_fn: Optional loss function. If not provided, the default VAE loss is used.
-            metric_fn: Function to compute reconstruction quality. Defaults to
-                ``compute_recon_quality``.
+        Parameters
+        ----------
+        model : BaseAutoencoder
+            Autoencoder model to train.
+        config : AutoencoderTrainingConfig
+            Autoencoder training configuration.
+        optimizer : torch.optim.Optimizer | None, optional
+            Optional optimizer. If not provided, an Adam optimizer is built.
+            Default: ``None``.
+        batch_adapter : BatchAdapter | None, optional
+            Optional function to convert a raw batch into model input, target, and target
+            tokens. If not provided, the trainer expects batches to be tuples of ``(model_input,
+            target, target_tokens)``.
+            Default: ``None``.
+        loss_fn : LossFn | None, optional
+            Optional loss function. If not provided, the default VAE loss is used.
+            Default: ``None``.
+        metric_fn : MetricFn, optional
+            Function to compute reconstruction quality. Defaults to ``compute_recon_quality``.
+            Default: ``compute_recon_quality``.
 
-        Raises:
-            ValueError: If the model is not an instance of BaseAutoencoder.
-
+        Raises
+        ------
+        ValueError
+            If the model is not an instance of BaseAutoencoder.
         """
         if not isinstance(model, BaseAutoencoder):
             raise ValueError("Model must be an instance of BaseAutoencoder")
@@ -127,7 +182,27 @@ class AutoencoderTrainer:
         self.optimizer = optimizer or self._build_optimizer()
 
     def fit(self, train_loader, val_loader) -> AutoencoderTrainingResult:
-        """Train the model and return the model plus training history."""
+        """Train the model and return the model plus training history.
+
+        Parameters
+        ----------
+        train_loader : torch.utils.data.DataLoader
+            Iterable of training batches.
+        val_loader : torch.utils.data.DataLoader
+            Iterable of validation batches.
+
+        Returns
+        -------
+        AutoencoderTrainingResult
+            Final trained model and recorded loss/reconstruction history.
+
+        Notes
+        -----
+        Validation is performed every report_every epochs. Patience counts reports rather than
+        epochs, and early stopping additionally requires best validation quality to exceed
+        early_stopping_min_quality. The final model is returned; best-validation weights are not
+        restored. TensorBoard logging is always created by this trainer.
+        """
         writer = SummaryWriter(log_dir=self.config.log_dir)
         history: dict[str, list[float | int]] = {
             "epoch": [],
@@ -189,7 +264,26 @@ class AutoencoderTrainer:
         return AutoencoderTrainingResult(model=self.model, history=history)
 
     def evaluate_quality(self, loader, max_batches: int | None = None) -> float:
-        """Return average reconstruction quality for a data loader."""
+        """Return average reconstruction quality for a data loader.
+
+        Parameters
+        ----------
+        loader : torch.utils.data.DataLoader
+            Iterable of evaluation batches in the format accepted by the batch adapter.
+        max_batches : int | None, optional
+            Optional maximum number of evaluation batches; None evaluates the full loader.
+            Default: ``None``.
+
+        Returns
+        -------
+        float
+            Mean reconstruction score across the evaluated batches.
+
+        Notes
+        -----
+        The supplied trainer averages batch scores equally. Uneven final batches are not
+        weighted by token or sample count.
+        """
         self.model.eval()
         total_quality = 0.0
         num_batches = 0
@@ -206,6 +300,20 @@ class AutoencoderTrainer:
         return total_quality / max(1, num_batches)
 
     def _train_epoch(self, train_loader, epoch: int) -> float:
+        """Optimize the model for one pass over the training loader.
+
+        Parameters
+        ----------
+        train_loader : torch.utils.data.DataLoader
+            Iterable of training batches.
+        epoch : int
+            Current epoch number, used in non-finite-loss diagnostics.
+
+        Returns
+        -------
+        float
+            Mean scalar loss across training batches.
+        """
         self.model.train()
         epoch_loss = 0.0
         num_batches = 0
@@ -216,8 +324,7 @@ class AutoencoderTrainer:
 
             if not torch.isfinite(loss):
                 raise RuntimeError(
-                    f"Non-finite loss ({loss.item()}) at epoch {epoch}, "
-                    f"batch {num_batches}"
+                    f"Non-finite loss ({loss.item()}) at epoch {epoch}, batch {num_batches}"
                 )
 
             self.optimizer.zero_grad()
@@ -238,6 +345,19 @@ class AutoencoderTrainer:
         self,
         batch: Any,
     ) -> tuple[torch.Tensor, AutoencoderOutput]:
+        """Adapt a batch and perform a complete autoencoder forward pass.
+
+        Parameters
+        ----------
+        batch : Any
+            Raw loader batch, or a prepared (model_input, target, target_tokens) triple when no
+            adapter is provided.
+
+        Returns
+        -------
+        tuple[torch.Tensor, AutoencoderOutput]
+            Reconstruction targets and the corresponding model forward result.
+        """
         if self.batch_adapter is None:
             model_input, batch_x, target_tokens = self._unpack_prepared_batch(batch)
         else:
@@ -249,6 +369,19 @@ class AutoencoderTrainer:
         self,
         batch: Any,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
+        """Validate and move a pre-adapted three-element batch.
+
+        Parameters
+        ----------
+        batch : Any
+            Raw loader batch, or a prepared (model_input, target, target_tokens) triple when no
+            adapter is provided.
+
+        Returns
+        -------
+        tuple[torch.Tensor, torch.Tensor, torch.Tensor or None]
+            Model input, targets, and optional tokens moved to the trainer device.
+        """
         if not isinstance(batch, (tuple, list)) or len(batch) != 3:
             raise TypeError(
                 "AutoencoderTrainer requires either a batch_adapter or batches "
@@ -264,9 +397,7 @@ class AutoencoderTrainer:
             raise TypeError("Prepared batch target_tokens must be a torch.Tensor or None.")
 
         prepared_target_tokens = (
-            None
-            if target_tokens is None
-            else target_tokens.to(self.config.device)
+            None if target_tokens is None else target_tokens.to(self.config.device)
         )
         return (
             model_input.to(self.config.device),
@@ -280,6 +411,23 @@ class AutoencoderTrainer:
         output: AutoencoderOutput,
         config: AutoencoderTrainingConfig,
     ) -> torch.Tensor:
+        """Compute the default VAE training objective.
+
+        Parameters
+        ----------
+        batch_x : torch.Tensor
+            Model input or one-hot reconstruction targets, as specified by the method contract;
+            targets use shape (batch, sequence, vocabulary).
+        output : AutoencoderOutput
+            Model forward result, including logits, latent mean, and auxiliary VAE tensors.
+        config : AutoencoderTrainingConfig
+            Trainer settings including dimensions, device, and loss hyperparameters.
+
+        Returns
+        -------
+        torch.Tensor
+            Scalar reconstruction loss plus the weighted Gaussian KL term.
+        """
         return compute_elbo(
             batch_x,
             output.logits,
@@ -289,6 +437,13 @@ class AutoencoderTrainer:
         )
 
     def _build_optimizer(self) -> torch.optim.Optimizer:
+        """Construct Adam using the model's parameter-group hook.
+
+        Returns
+        -------
+        torch.optim.Adam
+            Adam optimizer using the model-provided parameter groups.
+        """
         parameter_groups = self.model.optimizer_parameter_groups(
             lr_enc=self.config.lr_enc,
             lr_dec=self.config.lr_dec,
@@ -296,6 +451,18 @@ class AutoencoderTrainer:
         return torch.optim.Adam(parameter_groups)
 
     def _set_model_sequence_length(self, size_s: int) -> None:
+        """Set the sequence length on compatible decoder modules.
+
+        Parameters
+        ----------
+        size_s : int
+            Number of sequence positions decoded per sample.
+
+        Returns
+        -------
+        None
+            Updates decoder.size_s when the model exposes that attribute.
+        """
         if hasattr(self.model, "decoder") and hasattr(self.model.decoder, "size_s"):
             self.model.decoder.size_s = size_s
 
@@ -304,6 +471,20 @@ class AutoencoderTrainer:
         epochs_without_improvement: int,
         best_valid_quality: float,
     ) -> bool:
+        """Evaluate patience and quality conditions for early stopping.
+
+        Parameters
+        ----------
+        epochs_without_improvement : int
+            Number of consecutive validation reports without a new best score.
+        best_valid_quality : float
+            Best validation reconstruction percentage observed so far.
+
+        Returns
+        -------
+        bool
+            True when patience is exhausted and the best score exceeds the minimum quality.
+        """
         patience = self.config.early_stopping_patience
         return (
             patience is not None

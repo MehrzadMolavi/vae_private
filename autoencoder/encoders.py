@@ -30,6 +30,10 @@ class GaussianMLPEncoder(BaseEncoder):
 
     The output ``batch_z`` is a reparameterized sample, while ``embedding`` is
     the Gaussian mean ``mu`` used as the stable downstream embedding.
+
+    Notes
+    -----
+    See the constructor and methods for initialization and operation contracts.
     """
 
     encoder_name = "gaussian_mlp_encoder"
@@ -44,22 +48,31 @@ class GaussianMLPEncoder(BaseEncoder):
     ) -> None:
         """Build a feed-forward Gaussian encoder.
 
-        Args:
-            size_x: Size of the input features.
-            layers: Number of neurons in each hidden layer, in order.
-            size_z: Size of the latent space.
-            activation: Activation function name. Must be a key of ``ACTIVATIONS``.
-            bias: Whether hidden Linear layers use bias terms.
+        Parameters
+        ----------
+        size_x : int
+            Size of the input features.
+        layers : list[int]
+            Number of neurons in each hidden layer, in order.
+        size_z : int
+            Size of the latent space.
+        activation : str, optional
+            Activation function name. Must be a key of ``ACTIVATIONS``.
+            Default: ``'relu'``.
+        bias : bool, optional
+            Whether hidden Linear layers use bias terms.
+            Default: ``True``.
 
-        Raises:
-            ValueError: If ``activation`` is not a supported activation name.
+        Raises
+        ------
+        ValueError
+            If ``activation`` is not a supported activation name.
         """
         super().__init__()
         # check activation is valid
         if activation not in ACTIVATIONS:
             raise ValueError(
-                f"Unknown activation {activation!r}. "
-                f"Choose one of: {', '.join(ACTIVATIONS)}."
+                f"Unknown activation {activation!r}. Choose one of: {', '.join(ACTIVATIONS)}."
             )
 
         # store parameters as attributes
@@ -86,11 +99,16 @@ class GaussianMLPEncoder(BaseEncoder):
     def reparameterize(mu: torch.Tensor, log_var: torch.Tensor) -> torch.Tensor:
         """Draw a latent sample with the reparameterization trick.
 
-        Args:
-            mu: Mean of the approximate posterior with shape ``(size_b, size_z)``.
-            log_var: Log variance of the approximate posterior with shape ``(size_b, size_z)``.
+        Parameters
+        ----------
+        mu : torch.Tensor
+            Mean of the approximate posterior with shape ``(size_b, size_z)``.
+        log_var : torch.Tensor
+            Log variance of the approximate posterior with shape ``(size_b, size_z)``.
 
-        Returns:
+        Returns
+        -------
+        torch.Tensor
             Reparameterized latent sample with shape ``(size_b, size_z)``.
         """
         std = torch.exp(0.5 * log_var)
@@ -100,12 +118,16 @@ class GaussianMLPEncoder(BaseEncoder):
     def forward(self, batch_x: torch.Tensor) -> EncoderOutput:
         """Encode a batch of inputs into a Gaussian latent distribution.
 
-        Args:
-            batch_x: Batch of input features with shape ``(size_b, size_x)``.
+        Parameters
+        ----------
+        batch_x : torch.Tensor
+            Batch of input features with shape ``(size_b, size_x)``.
 
-        Returns:
-            Encoder output containing the reparameterized sample in ``batch_z``,
-            the Gaussian mean in ``embedding``, and ``mu`` and ``log_var`` in ``aux``.
+        Returns
+        -------
+        EncoderOutput
+            Encoder output containing the reparameterized sample in ``batch_z``, the Gaussian
+            mean in ``embedding``, and ``mu`` and ``log_var`` in ``aux``.
         """
         # compute hidden vector by passing input trough the MLP
         h = self.encode_nn(batch_x)

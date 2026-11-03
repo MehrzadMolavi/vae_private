@@ -23,7 +23,12 @@ __all__ = [
 
 
 class MLPEncoderGRUDecoderVAE(BaseAutoencoder):
-    """MLP encoder + GRU decoder variational autoencoder."""
+    """MLP encoder + GRU decoder variational autoencoder.
+
+    Notes
+    -----
+    See the constructor and methods for initialization and operation contracts.
+    """
 
     architecture_name = "mlp_encoder_gru_decoder_vae"
 
@@ -41,16 +46,29 @@ class MLPEncoderGRUDecoderVAE(BaseAutoencoder):
     ) -> None:
         """Build a VAE from a Gaussian MLP encoder and latent GRU decoder.
 
-        Args:
-            size_x: Size of the input features.
-            layers: Number of neurons in each hidden layer, in order.
-            size_z: Size of the latent vector.
-            num_layers: Number of stacked GRU decoder layers.
-            hidden_size: Hidden size of each decoder GRU layer.
-            size_output: Size of the GRU output logits, usually the vocabulary size ``size_v``.
-            size_s: Maximum sequence length for decoding by GRU.
-            activation: Encoder activation name.
-            bias: Whether the encoder hidden Linear layers use bias terms.
+        Parameters
+        ----------
+        size_x : int
+            Size of the input features.
+        layers : list[int]
+            Number of neurons in each hidden layer, in order.
+        size_z : int
+            Size of the latent vector.
+        num_layers : int
+            Number of stacked GRU decoder layers.
+        hidden_size : int
+            Hidden size of each decoder GRU layer.
+        size_output : int
+            Size of the GRU output logits, usually the vocabulary size ``size_v``.
+        size_s : int | None, optional
+            Maximum sequence length for decoding by GRU.
+            Default: ``None``.
+        activation : str, optional
+            Encoder activation name.
+            Default: ``'relu'``.
+        bias : bool, optional
+            Whether the encoder hidden Linear layers use bias terms.
+            Default: ``True``.
         """
         super().__init__()
         self.size_x = size_x
@@ -81,10 +99,14 @@ class MLPEncoderGRUDecoderVAE(BaseAutoencoder):
     def encode(self, batch_x: torch.Tensor) -> EncoderOutput:
         """Encode a batch and expose ``mu`` as the stable embedding.
 
-        Args:
-            batch_x: Batch of input features with shape ``(size_b, size_x)``.
+        Parameters
+        ----------
+        batch_x : torch.Tensor
+            Batch of input features with shape ``(size_b, size_x)``.
 
-        Returns:
+        Returns
+        -------
+        EncoderOutput
             Encoder output with a sampled latent vector and ``mu`` as ``embedding``.
         """
         return self.encoder(batch_x)
@@ -96,12 +118,18 @@ class MLPEncoderGRUDecoderVAE(BaseAutoencoder):
     ) -> torch.Tensor:
         """Decode latent vectors into token logits.
 
-        Args:
-            batch_z: Batch of latent vectors with shape ``(size_b, size_z)``.
-            target_tokens: Optional token indices with shape ``(size_b, size_s)``
-            used to infer the output length.
+        Parameters
+        ----------
+        batch_z : torch.Tensor
+            Batch of latent vectors with shape ``(size_b, size_z)``.
+        target_tokens : torch.Tensor | None, optional
+            Optional token indices with shape ``(size_b, size_s)`` used to infer the output
+            length.
+            Default: ``None``.
 
-        Returns:
+        Returns
+        -------
+        torch.Tensor
             Token logits with shape ``(size_b, size_s, size_v)``.
         """
         return self.decoder(batch_z, target_tokens=target_tokens)
@@ -110,6 +138,12 @@ class MLPEncoderGRUDecoderVAE(BaseAutoencoder):
         """Return constructor metadata needed to rebuild this architecture.
 
         Learned model parameters are saved separately through ``state_dict()``.
+
+        Returns
+        -------
+        dict[str, Any]
+            Constructor metadata needed to reconstruct this architecture; learned weights are
+            stored separately.
         """
         return {
             "size_x": self.size_x,
@@ -129,7 +163,21 @@ class MLPEncoderGRUDecoderVAE(BaseAutoencoder):
         lr_enc: float,
         lr_dec: float,
     ) -> list[dict[str, Any]]:
-        """Return separate optimizer groups for encoder and decoder modules."""
+        """Return separate optimizer groups for encoder and decoder modules.
+
+        Parameters
+        ----------
+        lr_enc : float
+            Learning rate for encoder parameters.
+        lr_dec : float
+            Learning rate for decoder parameters.
+
+        Returns
+        -------
+        list[dict[str, Any]]
+            Optimizer groups with encoder and decoder learning rates, or a single group for the
+            base implementation.
+        """
         return [
             {"params": self.encoder.parameters(), "lr": lr_enc},
             {"params": self.decoder.parameters(), "lr": lr_dec},
@@ -142,18 +190,29 @@ AUTOENCODER_MODEL_REGISTRY: dict[str, type[BaseAutoencoder]] = {
 
 
 def available_autoencoder_models() -> tuple[str, ...]:
-    """Return the available autoencoder architecture names."""
+    """Return the available autoencoder architecture names.
+
+    Returns
+    -------
+    tuple[str, ...]
+        Registered architecture names in sorted order.
+    """
     return tuple(sorted(AUTOENCODER_MODEL_REGISTRY))
 
 
 def build_autoencoder_model(model_name: str, **kwargs) -> BaseAutoencoder:
     """Instantiate a registered autoencoder model.
 
-    Args:
-        model_name: Registered architecture name from a YAML config file.
-        **kwargs: Keyword arguments passed to the selected model class.
+    Parameters
+    ----------
+    model_name : str
+        Registered architecture name from a YAML config file.
+    **kwargs : dict
+        Keyword arguments passed to the selected model class.
 
-    Returns:
+    Returns
+    -------
+    BaseAutoencoder
         Instantiated autoencoder model.
     """
     # get the model class from the registry
@@ -162,8 +221,7 @@ def build_autoencoder_model(model_name: str, **kwargs) -> BaseAutoencoder:
     except KeyError as exc:
         supported = ", ".join(available_autoencoder_models())
         raise ValueError(
-            f"Unknown autoencoder model {model_name!r}. "
-            f"Supported models: {supported}"
+            f"Unknown autoencoder model {model_name!r}. Supported models: {supported}"
         ) from exc
     # initialize the model class with the provided keyword arguments
     return model_class(**kwargs)

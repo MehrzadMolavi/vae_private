@@ -8,6 +8,12 @@ version = "0.1.0"
 description = "Command-line workflows for C2MCI experiments."
 readme = "README.md"
 requires-python = ">=3.10"
+dependencies = ["numpy>=1.24", "torch>=2.2", "PyYAML>=6", "tensorboard"]
+
+[project.optional-dependencies]
+chem = ["selfies>=2.1", "rdkit", "joblib"]
+plots = ["matplotlib", "scikit-learn"]
+test = ["pytest>=7"]
 
 [project.scripts]
 cli = "cli:main"
