@@ -19,7 +19,15 @@ BatchAdapter = Callable[
 
 
 class TokenBatchConfig(Protocol):
-    """Protocol for config objects used by token-index batch adapters."""
+    """Protocol for config objects used by token-index batch adapters.
+
+    Parameters
+    ----------
+    size_v : int
+        Number of real vocabulary symbols. The padding index equals this value.
+    device : Any
+        PyTorch device or device label. The label auto selects CUDA, then MPS, then CPU.
+    """
 
     size_v: int
     device: Any
@@ -28,14 +36,26 @@ class TokenBatchConfig(Protocol):
 def to_one_hot(batch: torch.Tensor, size_v: int, device) -> torch.Tensor:
     """Turn token indices into one-hot features.
 
-    Args:
-        batch: Token-index tensor with shape ``(size_b, size_s)``.
-        size_v: Vocabulary size. Padding is expected to use index ``size_v``.
-        device: Torch device for the returned tensor.
+    Parameters
+    ----------
+    batch : torch.Tensor
+        Token-index tensor with shape ``(size_b, size_s)``.
+    size_v : int
+        Vocabulary size. Padding is expected to use index ``size_v``.
+    device : str or torch.device
+        Torch device for the returned tensor.
 
-    Returns:
-        One-hot tensor with shape ``(size_b, size_s, size_v)``. Padding positions
-        become all-zero rows because the temporary padding channel is removed.
+    Returns
+    -------
+    torch.Tensor
+        One-hot tensor with shape ``(size_b, size_s, size_v)``. Padding positions become
+        all-zero rows because the temporary padding channel is removed.
+
+    Examples
+    --------
+    >>> tokens = torch.tensor([[0, 2]])
+    >>> to_one_hot(tokens, size_v=2, device="cpu").tolist()
+    [[[1.0, 0.0], [0.0, 0.0]]]
     """
     one_hot = F.one_hot(batch.to(device).long(), size_v + 1)
     return one_hot[..., :size_v].float()
@@ -47,15 +67,20 @@ def token_index_batch_to_flat_one_hot(
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
     """Prepare token-index batches for the current MLP encoder VAE.
 
-    Args:
-        batch: Token-index tensor with shape ``(size_b, size_s)``.
-        config: Training config with ``size_v`` and ``device`` attributes.
+    Parameters
+    ----------
+    batch : torch.Tensor
+        Token-index tensor with shape ``(size_b, size_s)``.
+    config : TokenBatchConfig
+        Training config with ``size_v`` and ``device`` attributes.
 
-    Returns:
-        Tuple of ``model_input``, ``batch_x`` and ``target_tokens``. The
-        ``model_input`` tensor is flattened to shape ``(size_b, size_s * size_v)``,
-        ``batch_x`` keeps shape ``(size_b, size_s, size_v)`` for reconstruction
-        loss, and ``target_tokens`` keeps token indices on the training device.
+    Returns
+    -------
+    tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]
+        Tuple of ``model_input``, ``batch_x`` and ``target_tokens``. The ``model_input``
+        tensor is flattened to shape ``(size_b, size_s * size_v)``, ``batch_x`` keeps shape
+        ``(size_b, size_s, size_v)`` for reconstruction loss, and ``target_tokens`` keeps
+        token indices on the training device.
     """
     batch_x = to_one_hot(batch, config.size_v, config.device)
     model_input = batch_x.flatten(start_dim=1)
@@ -71,15 +96,21 @@ BATCH_ADAPTERS = {
 def get_batch_adapter(name: str | None) -> BatchAdapter | None:
     """Return a registered batch adapter by config name.
 
-    Args:
-        name: Registry name from ``data.preprocessing.batch_adapter``. ``None``,
-            ``"none"`` and an empty string mean batches are already prepared.
+    Parameters
+    ----------
+    name : str | None
+        Registry name from ``data.preprocessing.batch_adapter``. ``None``, ``"none"`` and an
+        empty string mean batches are already prepared.
 
-    Returns:
+    Returns
+    -------
+    BatchAdapter | None
         Batch adapter callable, or ``None`` for prepared batches.
 
-    Raises:
-        ValueError: If ``name`` does not match a registered adapter.
+    Raises
+    ------
+    ValueError
+        If ``name`` does not match a registered adapter.
     """
     if name is None or name.strip().lower() in {"", "none"}:
         return None
@@ -103,29 +134,45 @@ def load_autoencoder_dataset(
 ) -> AutoencoderDatasetBundle:
     """Load token-index representations and split metadata from ``.npz``.
 
-    Args:
-        path_data: Path to the representation ``.npz`` file.
-        seed: Random seed used when split indices are not present in the file.
-        data_format: Persisted representation format. Currently only
-            ``"token_indices_npz"`` is supported.
-        representation_key: Name of the array containing token-index data.
-        split_source: Whether to read splits from file, create them or do either.
-        train_ratio: Training-set fraction used when creating split indices.
-        valid_ratio: Validation-set fraction used when creating split indices.
+    Parameters
+    ----------
+    path_data : str | Path
+        Path to the representation ``.npz`` file.
+    seed : int
+        Random seed used when split indices are not present in the file.
+    data_format : str, optional
+        Persisted representation format. Currently only ``"token_indices_npz"`` is
+        supported.
+        Default: ``'token_indices_npz'``.
+    representation_key : str | None, optional
+        Name of the array containing token-index data.
+        Default: ``'token_indices'``.
+    split_source : str, optional
+        Whether to read splits from file, create them or do either.
+        Default: ``'file_or_create'``.
+    train_ratio : float, optional
+        Training-set fraction used when creating split indices.
+        Default: ``0.8``.
+    valid_ratio : float, optional
+        Validation-set fraction used when creating split indices.
+        Default: ``0.1``.
 
-    Returns:
+    Returns
+    -------
+    AutoencoderDatasetBundle
         Loaded token-index tensors and metadata needed for training.
 
-    Raises:
-        KeyError: If no supported representation array is present.
-        ValueError: If the representation array does not have shape
-            ``(size_b, size_s)``.
+    Raises
+    ------
+    KeyError
+        If no supported representation array is present.
+    ValueError
+        If the representation array does not have shape ``(size_b, size_s)``.
     """
     # check that the data format is supported
     if data_format != "token_indices_npz":
         raise ValueError(
-            f"Unsupported data format {data_format!r}. "
-            "Supported formats: token_indices_npz."
+            f"Unsupported data format {data_format!r}. Supported formats: token_indices_npz."
         )
 
     # load the data file and read the token indices, metadata, and split indices
@@ -163,8 +210,7 @@ def load_autoencoder_dataset(
     if files:
         print(f"Representation file: {path}")
     print(
-        f"Tensor shape: {token_indices.shape} "
-        f"(N, size_s={size_s}, size_v={size_v})",
+        f"Tensor shape: {token_indices.shape} (N, size_s={size_s}, size_v={size_v})",
         flush=True,
     )
 
@@ -172,11 +218,7 @@ def load_autoencoder_dataset(
     data_train = data[indices_train]
     data_valid = data[indices_valid]
     data_test = data[indices_test]
-    print(
-        f"Train: {len(data_train)} | "
-        f"Valid: {len(data_valid)} | "
-        f"Test: {len(data_test)}"
-    )
+    print(f"Train: {len(data_train)} | Valid: {len(data_valid)} | Test: {len(data_test)}")
 
     return AutoencoderDatasetBundle(
         data=data,
@@ -198,20 +240,33 @@ def _read_token_indices(
     payload,
     representation_key: str | None,
 ) -> np.ndarray:
+    """Select a token matrix from a representation archive.
+
+    Parameters
+    ----------
+    payload : numpy.lib.npyio.NpzFile
+        Open NumPy NPZ archive containing representation arrays and optional metadata.
+    representation_key : str | None
+        NPZ key containing the integer token matrix. Automatic discovery accepts
+        token_indices, representations, or data.
+
+    Returns
+    -------
+    numpy.ndarray
+        Selected two-dimensional token array; integer conversion occurs when creating the
+        tensor.
+    """
     if representation_key and representation_key != "auto":
         if representation_key in payload.files:
             return _validate_token_indices(np.asarray(payload[representation_key]))
         if representation_key != "token_indices":
-            raise KeyError(
-                f"Representation file does not contain {representation_key!r}."
-            )
+            raise KeyError(f"Representation file does not contain {representation_key!r}.")
 
     for key in ("token_indices", "representations", "data"):
         if key in payload.files:
             return _validate_token_indices(np.asarray(payload[key]), key=key)
     raise KeyError(
-        "Representation file must contain one of: "
-        "'token_indices', 'representations' or 'data'."
+        "Representation file must contain one of: 'token_indices', 'representations' or 'data'."
     )
 
 
@@ -219,15 +274,41 @@ def _validate_token_indices(
     token_indices: np.ndarray,
     key: str = "representation_key",
 ) -> np.ndarray:
+    """Require a two-dimensional representation array.
+
+    Parameters
+    ----------
+    token_indices : np.ndarray
+        Integer representation matrix with shape (samples, sequence length).
+    key : str, optional
+        Name of the scalar or array to read from the NPZ archive.
+        Default: ``'representation_key'``.
+
+    Returns
+    -------
+    numpy.ndarray
+        The input array after checking its two-dimensional shape.
+    """
     if token_indices.ndim != 2:
         raise ValueError(
-            f"Expected {key!r} to have shape (size_b, size_s); "
-            f"got {token_indices.shape}."
+            f"Expected {key!r} to have shape (size_b, size_s); got {token_indices.shape}."
         )
     return token_indices
 
 
 def _read_metadata(payload) -> dict[str, np.ndarray]:
+    """Read the available per-molecule string metadata.
+
+    Parameters
+    ----------
+    payload : numpy.lib.npyio.NpzFile
+        Open NumPy NPZ archive containing representation arrays and optional metadata.
+
+    Returns
+    -------
+    dict[str, numpy.ndarray]
+        Available smiles, selfies, and names arrays, without reordering.
+    """
     metadata = {}
     for key in ("smiles", "selfies", "names"):
         if key in payload.files:
@@ -236,6 +317,18 @@ def _read_metadata(payload) -> dict[str, np.ndarray]:
 
 
 def _read_unique_symbols(payload) -> list[str]:
+    """Read ordered vocabulary symbols from an archive.
+
+    Parameters
+    ----------
+    payload : numpy.lib.npyio.NpzFile
+        Open NumPy NPZ archive containing representation arrays and optional metadata.
+
+    Returns
+    -------
+    list[str]
+        Vocabulary symbols in archive order, or an empty list when absent.
+    """
     if "unique_symbols" not in payload.files:
         return []
     return [str(symbol) for symbol in np.asarray(payload["unique_symbols"]).tolist()]
@@ -246,6 +339,28 @@ def _read_size_v(
     unique_symbols: list[str],
     token_indices: np.ndarray,
 ) -> int:
+    """Determine vocabulary size from metadata or observed token indices.
+
+    Parameters
+    ----------
+    payload : numpy.lib.npyio.NpzFile
+        Open NumPy NPZ archive containing representation arrays and optional metadata.
+    unique_symbols : list[str]
+        Ordered vocabulary symbols; each position defines that symbol's integer index.
+    token_indices : np.ndarray
+        Integer representation matrix with shape (samples, sequence length).
+
+    Returns
+    -------
+    int
+        Vocabulary size from explicit metadata, symbols, padding index, or maximum observed
+        token.
+
+    Notes
+    -----
+    When neither vocabulary nor padding metadata is present, max(token)+1 cannot distinguish
+    padding from a real token. Provide vocab_size or unique_symbols for padded datasets.
+    """
     if "vocab_size" in payload.files:
         return _read_int_scalar(payload, "vocab_size")
     if unique_symbols:
@@ -258,6 +373,23 @@ def _read_size_v(
 
 
 def _read_int_scalar(payload, key: str, default: int | None = None) -> int:
+    """Read an integer scalar with an optional fallback.
+
+    Parameters
+    ----------
+    payload : numpy.lib.npyio.NpzFile
+        Open NumPy NPZ archive containing representation arrays and optional metadata.
+    key : str
+        Name of the scalar or array to read from the NPZ archive.
+    default : int | None, optional
+        Value returned when the requested optional scalar is absent.
+        Default: ``None``.
+
+    Returns
+    -------
+    int
+        Scalar converted to an integer, or the supplied default.
+    """
     if key not in payload.files:
         if default is None:
             raise KeyError(f"Missing required scalar {key!r}.")
@@ -273,14 +405,40 @@ def _read_or_create_splits(
     train_ratio: float,
     valid_ratio: float,
 ) -> tuple[list[int], list[int], list[int]]:
+    """Read saved splits or construct a reproducible random partition.
+
+    Parameters
+    ----------
+    payload : numpy.lib.npyio.NpzFile
+        Open NumPy NPZ archive containing representation arrays and optional metadata.
+    num_samples : int
+        Number of rows in the complete representation matrix.
+    seed : int
+        Seed for reproducible data splits and Python, NumPy, and PyTorch random generators.
+    source : str
+        Split policy: file, create, or file_or_create.
+    train_ratio : float
+        Fraction assigned to training when creating splits. It must be positive.
+    valid_ratio : float
+        Fraction assigned to validation; train_ratio + valid_ratio must be less than one.
+
+    Returns
+    -------
+    tuple[list[int], list[int], list[int]]
+        Training, validation, and test row indices in that order.
+
+    Notes
+    -----
+    Saved splits are used when all three split arrays exist and source is not create.
+    Otherwise a seeded NumPy permutation is partitioned. Very small input datasets can leave
+    the test split empty.
+    """
     split_keys = ("train_indices", "valid_indices", "test_indices")
     split_exists = all(key in payload.files for key in split_keys)
     if source == "file" and not split_exists:
         raise KeyError("Split source is 'file', but split indices are missing.")
     if source not in {"file", "create", "file_or_create"}:
-        raise ValueError(
-            "data.split.source must be one of: 'file', 'create', 'file_or_create'."
-        )
+        raise ValueError("data.split.source must be one of: 'file', 'create', 'file_or_create'.")
     if source != "create" and split_exists:
         return (
             _read_index_list(payload, "train_indices"),
@@ -298,12 +456,26 @@ def _read_or_create_splits(
     num_valid = num_valid if remaining else 0
 
     indices_train = indices[:num_train]
-    indices_valid = indices[num_train:num_train + num_valid]
-    indices_test = indices[num_train + num_valid:]
+    indices_valid = indices[num_train : num_train + num_valid]
+    indices_test = indices[num_train + num_valid :]
     return indices_train.tolist(), indices_valid.tolist(), indices_test.tolist()
 
 
 def _read_index_list(payload, key: str) -> list[int]:
+    """Read a saved split as a list of row indices.
+
+    Parameters
+    ----------
+    payload : numpy.lib.npyio.NpzFile
+        Open NumPy NPZ archive containing representation arrays and optional metadata.
+    key : str
+        Name of the scalar or array to read from the NPZ archive.
+
+    Returns
+    -------
+    list[int]
+        Stored split array converted to integer row indices.
+    """
     return np.asarray(payload[key], dtype=np.int64).tolist()
 
 
@@ -313,6 +485,29 @@ def _validate_split_indices(
     indices_test: list[int],
     num_samples: int,
 ) -> None:
+    """Check training-set presence and split index bounds.
+
+    Parameters
+    ----------
+    indices_train : list[int]
+        Row indices selected for the training subset.
+    indices_valid : list[int]
+        Row indices selected for the validation subset.
+    indices_test : list[int]
+        Row indices selected for the test subset.
+    num_samples : int
+        Number of rows in the complete representation matrix.
+
+    Returns
+    -------
+    None
+        Returns after checking a nonempty training split and index bounds.
+
+    Notes
+    -----
+    This function checks bounds and that training is nonempty. It does not check overlap,
+    duplicate indices, complete coverage, or nonempty validation/test subsets.
+    """
     if not indices_train:
         raise ValueError("Training split must contain at least one sample.")
 
@@ -321,15 +516,10 @@ def _validate_split_indices(
         ("valid_indices", indices_valid),
         ("test_indices", indices_test),
     ):
-        invalid = [
-            index
-            for index in split_indices
-            if index < 0 or index >= num_samples
-        ]
+        invalid = [index for index in split_indices if index < 0 or index >= num_samples]
         if invalid:
             raise ValueError(
-                f"{split_name} contains indices outside [0, {num_samples}): "
-                f"{invalid[:5]}"
+                f"{split_name} contains indices outside [0, {num_samples}): {invalid[:5]}"
             )
 
 
@@ -337,6 +527,20 @@ def _read_symbol_to_index(
     payload,
     unique_symbols: list[str],
 ) -> dict[str, int]:
+    """Read or reconstruct the vocabulary lookup mapping.
+
+    Parameters
+    ----------
+    payload : numpy.lib.npyio.NpzFile
+        Open NumPy NPZ archive containing representation arrays and optional metadata.
+    unique_symbols : list[str]
+        Ordered vocabulary symbols; each position defines that symbol's integer index.
+
+    Returns
+    -------
+    dict[str, int]
+        Stored symbol mapping, or a mapping reconstructed from ordered symbols.
+    """
     if "symbol_to_index" in payload.files:
         value = np.asarray(payload["symbol_to_index"])
         if value.shape == ():
