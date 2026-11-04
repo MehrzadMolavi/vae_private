@@ -24,12 +24,11 @@ silently relying on one fixed project default.
   token-index batches into model-ready tensors.
 - `autoencoder/pipeline.py`: receives prepared settings, data and batch adapter;
   then builds the configured autoencoder, trains it, saves a checkpoint and
-  exports embeddings.
+  exports embeddings and posterior statistics.
+- `analysis/`: loads saved latents, runs PCA/t-SNE/UMAP and decoded-interpolation
+  decay, and writes figures plus numeric results.
 - `datasets/db_nhc/pipeline.py`: generates NHC representation `.npz` files and
   keeps NHC-specific postprocessing separate from the autoencoder package.
-- `datasets/db_nhc/postprocessing_config.py`: keeps visualization, sweep,
-  UMAP, Tanimoto and dataset-generation defaults out of the autoencoder
-  training config.
 
 ## Command-line usage
 
@@ -37,7 +36,7 @@ Use the top-level CLI to run dataset workflows from a config file without
 editing Python scripts:
 
 ```bash
-python -m pip install -e .
+python -m pip install -e ".[chem,analysis]"
 
 cli nhc generate-representations --config configs/data.yaml
 cli nhc train \
@@ -58,6 +57,11 @@ This trains the configured autoencoder on `data.path`, saves the checkpoint
 from `paths.path_model_save`, and exports latent embeddings under
 `practice/latent/` unless `--no-latent-export` is passed. Pass `--data` to
 override `data.path` for a single run.
+
+New latent archives contain stable embeddings, VAE `mu` and `log_var`, source
+row IDs, available SMILES/SELFIES/names, split labels, and a fingerprint linking
+them to the saved model. These describe the final trained weights. Inference
+preserves the random-number state and metadata order.
 
 The representation command saves a compressed `.npz` file under
 `practice/representations/` by default. It contains SMILES, SELFIES, ligand
@@ -80,6 +84,38 @@ cli nhc postprocess \
   --latent-output practice/latent/latent_<run_name>.npz \
   --run-name <run_name>
 ```
+
+## Latent-space analysis
+
+Run individual analyses through the top-level `analysis` command. These commands
+use saved files and do not retrain the autoencoder:
+
+```bash
+python -m cli analysis pca --latent practice/latent/example_latents.npz --out practice/analysis/pca.png
+python -m cli analysis tsne --latent practice/latent/example_latents.npz --n-sample 500 --perplexity 30 --seed 42
+python -m cli analysis umap --latent practice/latent/example_latents.npz --n-neighbors 15 --min-dist 0.1
+python -m cli analysis decay --latent practice/latent/example_latents.npz --model practice/autoencoder_model.pt --n-pairs 50 --n-steps 11
+```
+
+Projection commands also support `--color-by split` or `--color-by log-variance`.
+All four analyses support `--split all|train|valid|test`, `--n-sample`, `--seed`,
+and `--out`. Figures are saved without a GUI; numeric coordinates or per-pair
+decay measurements are written beside the figure as an NPZ file.
+
+Decay defaults to `--similarity selfies-jaccard`, matching the old CLI's
+SELFIES token-set comparison. Use `--similarity morgan` for Morgan fingerprint
+Tanimoto similarity. A model fingerprint mismatch is rejected before decoding.
+
+Existing checkpoints from this implementation can produce the richer latent
+archive without retraining:
+
+```bash
+python -m cli analysis export --model practice/autoencoder_model.pt --data practice/representations/nhc_ligand_representations.npz --out practice/latent/analysis_latents.npz
+```
+
+See [analysis/README.md](analysis/README.md) for the artifact schema, metric
+definitions, options, and Python API. The existing `nhc postprocess` command
+delegates to the shared analysis package for PCA and t-SNE.
 
 Suggested direction: keep `cli.py` as the thin dispatcher, keep reusable
 autoencoder training in `autoencoder/pipeline.py`, and leave dataset-specific

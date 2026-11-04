@@ -178,46 +178,24 @@ def postprocess_nhc_latent_outputs(path_latent_output, run_name, latent_dim=None
     backend is selected and figures are closed after saving. Projection seeds are fixed at
     42.
     """
-    import matplotlib
-
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-    from sklearn.decomposition import PCA
-    from sklearn.manifold import TSNE
+    from analysis.data import LatentDataset
+    from analysis.projections import DimensionalityReducer
 
     if not re.fullmatch(r"[A-Za-z0-9_.-]+", run_name) or run_name in {".", ".."}:
         raise ValueError("run_name must be a filename-safe label")
-    with np.load(path_latent_output, allow_pickle=False) as payload:
-        embeddings = np.asarray(payload["embeddings"])
-    if embeddings.ndim != 2 or min(embeddings.shape) < 1 or not np.isfinite(embeddings).all():
-        raise ValueError("embeddings must be a finite nonempty matrix")
+    data = LatentDataset.load(path_latent_output)
+    embeddings = data.embeddings
     if latent_dim is not None and latent_dim != embeddings.shape[1]:
         raise ValueError("latent_dim does not match the saved matrix")
     paths = []
+    reducer = DimensionalityReducer(data)
     for method in ("pca", "tsne"):
         if len(embeddings) < (2 if method == "pca" else 3):
             continue
-        if method == "pca":
-            points = PCA(n_components=min(2, *embeddings.shape)).fit_transform(embeddings)
-            if points.shape[1] == 1:
-                points = np.column_stack((points[:, 0], np.zeros(len(points))))
-        else:
-            points = TSNE(
-                n_components=2,
-                perplexity=min(30, len(embeddings) - 1),
-                random_state=42,
-                init="random",
-            ).fit_transform(embeddings)
         path = Path("practice") / method / f"{method}_{run_name}.png"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        fig, ax = plt.subplots(figsize=(6, 5))
-        ax.scatter(points[:, 0], points[:, 1], s=12, alpha=0.65)
         title = f"{method.upper()} | latent dimension {embeddings.shape[1]}"
         if kld_alpha is not None:
             title += f" | KL weight {kld_alpha:g}"
-        ax.set(title=title, xlabel=f"{method.upper()} 1", ylabel=f"{method.upper()} 2")
-        fig.tight_layout()
-        fig.savefig(path, dpi=200)
-        plt.close(fig)
-        paths.append(path)
+        result = reducer.run_pca(path, title=title) if method == "pca" else reducer.run_tsne(path, perplexity=30, seed=42, title=title)
+        paths.append(result.figure_path)
     return paths

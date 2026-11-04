@@ -13,6 +13,7 @@ from torch.utils.data import DataLoader
 
 from autoencoder.base import BaseAutoencoder
 from autoencoder.models import build_autoencoder_model
+from autoencoder.inference import model_fingerprint
 from autoencoder.trainer import AutoencoderTrainer, AutoencoderTrainingConfig, set_seed
 from config import ExperimentSettings, resolve_device
 
@@ -142,6 +143,18 @@ def train_autoencoder(
     AutoencoderPipelineResult
         Training summary, trained model, history, and artifact paths.
     """
+    path_latent_resolved = str(
+        path_latent_output if path_latent_output is not None else path_default_latent_output(settings.run_name)
+    ) if save_latents else None
+    if path_latent_resolved is not None:
+        latent_path = Path(path_latent_resolved).expanduser()
+        if latent_path.suffix != ".npz":
+            raise ValueError("Latent output must end in .npz")
+        protected = {Path(settings.path_model_save).expanduser().resolve()}
+        if path_source_data is not None:
+            protected.add(Path(path_source_data).expanduser().resolve())
+        if latent_path.resolve() in protected:
+            raise ValueError("Latent output must differ from the checkpoint and representation input paths")
     device = resolve_device(settings.device)
     set_seed(settings.seed)
 
@@ -191,7 +204,7 @@ def train_autoencoder(
     model = training_result.model
     history = training_result.history
 
-    save_autoencoder_checkpoint(
+    fingerprint = save_autoencoder_checkpoint(
         model=model,
         path_checkpoint=settings.path_model_save,
         tokenizer={
@@ -207,17 +220,12 @@ def train_autoencoder(
         metadata={
             "run_name": settings.run_name,
             "path_source_data": path_source_data,
+            "history": history,
         },
     )
 
-    path_latent_resolved = None
     if save_latents:
-        path_latent_resolved = str(
-            path_latent_output
-            if path_latent_output is not None
-            else path_default_latent_output(settings.run_name)
-        )
-        embeddings = encode_all_representations(
+        statistics = encode_latent_statistics(
             model,
             dataset.data,
             size_v=dataset.size_v,
@@ -226,13 +234,23 @@ def train_autoencoder(
             batch_adapter=batch_adapter,
             batch_config=training_config,
         )
-        print(f"Latent matrix: {embeddings.shape}")
+        print(f"Latent matrix: {statistics['embeddings'].shape}")
         save_latent_outputs(
             path_latent_resolved,
-            embeddings,
+            statistics["embeddings"],
             metadata=dataset.metadata,
             path_source_data=path_source_data,
             run_name=settings.run_name,
+            statistics={key: value for key, value in statistics.items() if key != "embeddings"},
+            split_indices={
+                "train": dataset.indices_train,
+                "valid": dataset.indices_valid,
+                "test": dataset.indices_test,
+            },
+            tokenizer={"unique_symbols": dataset.unique_symbols, "size_s": dataset.size_s, "size_v": dataset.size_v},
+            fingerprint=fingerprint,
+            path_checkpoint=settings.path_model_save,
+            architecture=model.architecture_name,
         )
 
     return AutoencoderPipelineResult(
@@ -283,25 +301,56 @@ def encode_all_representations(
     np.ndarray
         Latent embeddings as a NumPy array with shape ``(size_b, size_z)``.
     """
-    model.eval()
-    embeddings = []
-    loader = DataLoader(data, batch_size=batch_size)
-    adapter_config = (
-        _EncodingBatchConfig(size_v=size_v, device=device) if batch_config is None else batch_config
-    )
-    with torch.no_grad():
-        for batch in loader:
-            model_input = _model_input_for_encoding(
-                batch,
-                batch_adapter,
-                adapter_config,
-                device,
-            )
-            embedding = model.get_embedding(model_input)
-            embeddings.append(embedding.detach().cpu())
-    if not embeddings:
-        return np.empty((0, model.size_z), dtype=np.float32)
-    return torch.cat(embeddings, dim=0).numpy()
+    return encode_latent_statistics(
+        model, data, size_v, device, batch_size, batch_adapter, batch_config
+    )["embeddings"]
+
+
+def encode_latent_statistics(
+    model: BaseAutoencoder,
+    data: torch.Tensor,
+    size_v: int,
+    device,
+    batch_size: int,
+    batch_adapter=None,
+    batch_config: Any | None = None,
+) -> dict[str, np.ndarray]:
+    """Export stable embeddings and available Gaussian parameters in input-row order.
+
+    Encoder sampling does not alter the caller's RNG state. Model mode is restored even
+    if inference fails. Deterministic architectures need not provide Gaussian parameters.
+    """
+    if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size < 1:
+        raise ValueError("batch_size must be a positive integer")
+    device = torch.device(device)
+    cuda_devices = [device.index if device.index is not None else torch.cuda.current_device()] if device.type == "cuda" else []
+    mps_state = torch.mps.get_rng_state() if device.type == "mps" else None
+    was_training = model.training
+    collected = {}
+    adapter_config = _EncodingBatchConfig(size_v=size_v, device=device) if batch_config is None else batch_config
+    try:
+        model.eval()
+        with torch.random.fork_rng(devices=cuda_devices), torch.no_grad():
+            for batch in DataLoader(data, batch_size=batch_size):
+                model_input = _model_input_for_encoding(batch, batch_adapter, adapter_config, device)
+                encoded = model.encode(model_input)
+                values = {"embeddings": encoded.embedding}
+                values.update({key: encoded.aux[key] for key in ("mu", "log_var") if key in encoded.aux})
+                if collected and set(values) != set(collected):
+                    raise ValueError("Encoder statistics must be consistent across batches")
+                for key, value in values.items():
+                    if value.ndim != 2 or value.shape[0] != model_input.shape[0] or not torch.isfinite(value).all():
+                        raise ValueError(f"Encoder {key} must be a finite matrix with one row per input")
+                    if value.shape != encoded.embedding.shape:
+                        raise ValueError(f"Encoder {key} must match the embedding dimensions")
+                    collected.setdefault(key, []).append(value.detach().cpu())
+    finally:
+        model.train(was_training)
+        if mps_state is not None:
+            torch.mps.set_rng_state(mps_state)
+    if not collected:
+        return {"embeddings": np.empty((0, model.size_z), dtype=np.float32)}
+    return {key: torch.cat(values).numpy() for key, values in collected.items()}
 
 
 def save_latent_outputs(
@@ -310,6 +359,13 @@ def save_latent_outputs(
     metadata: dict[str, np.ndarray] | None = None,
     path_source_data: str | Path | None = None,
     run_name: str | None = None,
+    *,
+    statistics: Mapping[str, np.ndarray] | None = None,
+    split_indices: Mapping[str, list[int]] | None = None,
+    tokenizer: Mapping[str, Any] | None = None,
+    fingerprint: str | None = None,
+    path_checkpoint: str | Path | None = None,
+    architecture: str | None = None,
 ) -> None:
     """Save latent embeddings and available sample metadata to ``.npz``.
 
@@ -328,20 +384,73 @@ def save_latent_outputs(
     run_name : str | None, optional
         Optional run name stored for traceability.
         Default: ``None``.
+    statistics : Mapping[str, np.ndarray] | None, optional
+        Available mu and log_var matrices, each matching embeddings.
+    split_indices : Mapping[str, list[int]] | None, optional
+        Disjoint train/valid/test row IDs, used to save aligned split labels.
+    tokenizer : Mapping[str, Any] | None, optional
+        Ordered unique_symbols and size_s/size_v dimensions.
+    fingerprint : str | None, optional
+        Fingerprint identifying the model weights used for these latent rows.
+    path_checkpoint, architecture : optional
+        Saved model path and registered architecture name for provenance.
 
     Returns
     -------
     None
         Writes the compressed NPZ archive containing embeddings and available metadata.
     """
-    _ensure_parent_dir(path)
-    payload: dict[str, Any] = {"embeddings": np.asarray(embeddings)}
-    if metadata is not None:
-        payload.update(metadata)
+    path = Path(path).expanduser()
+    if path.suffix != ".npz":
+        raise ValueError("Latent output must end in .npz")
+    embeddings = np.asarray(embeddings)
+    if embeddings.ndim != 2 or min(embeddings.shape) < 1 or embeddings.dtype.kind not in "iuf" or not np.isfinite(embeddings).all():
+        raise ValueError("embeddings must be a finite nonempty matrix")
+    payload: dict[str, Any] = {
+        "format_version": np.asarray(2), "embeddings": embeddings,
+        "row_indices": np.arange(len(embeddings), dtype=np.int64),
+    }
+    reserved = {"embeddings", "mu", "log_var", "row_indices", "split", "model_fingerprint", "run_name", "format_version", "path_source_data", "path_checkpoint", "architecture", "unique_symbols", "size_s", "size_v"}
+    for key, values in (metadata or {}).items():
+        values = np.asarray(values)
+        if key in reserved or values.ndim != 1 or len(values) != len(embeddings):
+            raise ValueError(f"Metadata {key!r} must be an unreserved array with one value per latent row")
+        payload[key] = values.astype(str) if values.dtype.kind == "O" else values
+    for key, values in (statistics or {}).items():
+        values = np.asarray(values)
+        if key not in {"mu", "log_var"} or values.shape != embeddings.shape or not np.isfinite(values).all():
+            raise ValueError("Latent statistics must be finite mu/log_var arrays matching embeddings")
+        payload[key] = values
+    if split_indices is not None:
+        labels = np.full(len(embeddings), "unassigned", dtype="<U10")
+        for name, indices in split_indices.items():
+            indices = np.asarray(indices)
+            if name not in {"train", "valid", "test"} or indices.ndim != 1:
+                raise ValueError("Invalid latent split definition")
+            if not indices.size:
+                continue
+            if not np.issubdtype(indices.dtype, np.integer) or np.any(indices < 0) or np.any(indices >= len(embeddings)):
+                raise ValueError("Latent split indices must be integers within the dataset")
+            if len(np.unique(indices)) != len(indices) or np.any(labels[indices] != "unassigned"):
+                raise ValueError("Latent split indices must be unique and disjoint")
+            labels[indices] = name
+            payload[f"{name}_indices"] = indices
+        payload["split"] = labels
+    if tokenizer is not None:
+        payload["unique_symbols"] = np.asarray(tokenizer["unique_symbols"], dtype=str)
+        payload["size_s"] = np.asarray(tokenizer["size_s"])
+        payload["size_v"] = np.asarray(tokenizer["size_v"])
+    if fingerprint is not None:
+        payload["model_fingerprint"] = np.asarray(fingerprint)
+    if path_checkpoint is not None:
+        payload["path_checkpoint"] = np.asarray(str(path_checkpoint))
+    if architecture is not None:
+        payload["architecture"] = np.asarray(architecture)
     if path_source_data is not None:
         payload["path_source_data"] = np.asarray(str(path_source_data))
     if run_name is not None:
         payload["run_name"] = np.asarray(run_name)
+    _ensure_parent_dir(path)
     np.savez_compressed(path, **payload)
     print(f"Latent outputs saved to {path}")
 
@@ -353,7 +462,7 @@ def save_autoencoder_checkpoint(
     tokenizer: Mapping[str, Any] | None = None,
     configs: Mapping[str, Any] | None = None,
     metadata: Mapping[str, Any] | None = None,
-) -> None:
+) -> str:
     """Save an autoencoder checkpoint with model-owned architecture metadata.
 
     Parameters
@@ -374,17 +483,19 @@ def save_autoencoder_checkpoint(
 
     Returns
     -------
-    None
-        Writes the nested model, configuration, tokenizer, and metadata checkpoint using
-        torch.save.
+    str
+        Fingerprint of the saved architecture and weights, also stored in the checkpoint.
     """
+    path_checkpoint = Path(path_checkpoint).expanduser()
     _ensure_parent_dir(path_checkpoint)
     model_config = _to_checkpoint_value(model.checkpoint_config())
+    fingerprint = model_fingerprint(model)
     checkpoint: dict[str, Any] = {
         "model": {
             "architecture": model.architecture_name,
             "config": model_config,
             "state_dict": model.state_dict(),
+            "fingerprint": fingerprint,
         },
         "configs": _to_checkpoint_value(configs or {}),
         "metadata": _to_checkpoint_value(metadata or {}),
@@ -394,6 +505,7 @@ def save_autoencoder_checkpoint(
 
     torch.save(checkpoint, path_checkpoint)
     print(f"Model saved to {path_checkpoint}")
+    return fingerprint
 
 
 def path_default_latent_output(run_name: str) -> Path:
@@ -527,6 +639,7 @@ __all__ = [
     "AutoencoderPipelineResult",
     "path_default_latent_output",
     "encode_all_representations",
+    "encode_latent_statistics",
     "save_autoencoder_checkpoint",
     "save_latent_outputs",
     "train_autoencoder",

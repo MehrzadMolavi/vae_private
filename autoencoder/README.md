@@ -13,6 +13,12 @@ package.
 - `trainer.py`: reusable training loop.
 - `metrics.py`: loss functions such as VAE ELBO and reconstruction metrics.
 - `pipeline.py`: train from prepared settings, save checkpoints, and export embeddings.
+- `inference.py`: restore composed checkpoints and fingerprint their architecture and weights.
+
+Training now exports the available posterior means and log-variances alongside
+stable embeddings, row-aligned molecule metadata, split labels, and model
+provenance. See [analysis/README.md](../analysis/README.md) for the analysis CLI
+and inference-only export of existing checkpoints.
 
 ## Expected Data
 
@@ -49,7 +55,7 @@ the configured seed.
 ## Configure A Training Run
 
 Copy and edit the sample
-[configs/autoencoder.yaml](/Users/farnaz/Documents/projects/C2MCI/configs/autoencoder.yaml)
+[configs/autoencoder.yaml](../configs/autoencoder.yaml)
 for data, preprocessing and training settings:
 
 ```yaml
@@ -95,8 +101,8 @@ from config import load_config, resolve_device
 from autoencoder.trainer import set_seed
 
 settings = load_config("configs/autoencoder.yaml")
-device = resolve_device(settings.runtime.device)
-set_seed(settings.runtime.seed)
+device = resolve_device(settings.device)
+set_seed(settings.seed)
 ```
 
 ## Train With The Structured API
@@ -117,8 +123,8 @@ from config import load_config, resolve_device
 from preprocessing import token_index_batch_to_flat_one_hot
 
 settings = load_config("configs/autoencoder.yaml")
-device = resolve_device(settings.runtime.device)
-set_seed(settings.runtime.seed)
+device = resolve_device(settings.device)
+set_seed(settings.seed)
 
 train_loader = DataLoader(
     data_train,
@@ -163,7 +169,7 @@ history = result.history
 
 save_autoencoder_checkpoint(
     model=model,
-    path_checkpoint=settings.paths.path_model_save,
+    path_checkpoint=settings.path_model_save,
     tokenizer={
         "unique_symbols": unique_symbols,
         "symbol_to_index": symbol_to_index,
@@ -198,7 +204,7 @@ from preprocessing import get_batch_adapter, load_autoencoder_dataset
 settings = load_config("configs/autoencoder.yaml")
 dataset = load_autoencoder_dataset(
     settings.data.path,
-    seed=settings.runtime.seed,
+    seed=settings.seed,
     data_format=settings.data.format,
     representation_key=settings.data.representation_key,
     split_source=settings.data.split.source,

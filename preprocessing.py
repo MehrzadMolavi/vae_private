@@ -183,6 +183,9 @@ def load_autoencoder_dataset(
         if token_indices.shape[0] == 0:
             raise ValueError("Representation file must contain at least one sample.")
         metadata = _read_metadata(payload)
+        for key, values in metadata.items():
+            if values.ndim != 1 or len(values) != len(token_indices):
+                raise ValueError(f"{key} metadata must contain one value per representation row")
         unique_symbols = _read_unique_symbols(payload)
         size_s = _read_int_scalar(payload, "max_seq_len", token_indices.shape[1])
         size_v = _read_size_v(payload, unique_symbols, token_indices)

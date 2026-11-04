@@ -48,6 +48,43 @@ def build_parser():
     postprocess.add_argument("--latent-dim", type=int)
     postprocess.add_argument("--kld-alpha", type=float)
     postprocess.set_defaults(handler=_postprocess)
+
+    analysis = commands.add_parser("analysis", help="Analyze saved latent spaces without retraining")
+    analyses = analysis.add_subparsers(dest="analysis", required=True)
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--latent", required=True, help="Saved latent NPZ archive")
+    common.add_argument("--out", help="Figure output; numeric results are saved beside it as .npz")
+    common.add_argument("--n-sample", type=int, help="Maximum number of rows sampled without replacement")
+    common.add_argument("--seed", type=int, default=42)
+    common.add_argument("--split", choices=["all", "train", "valid", "test"], default="all")
+    for method, description in (("pca", "PCA projection"), ("tsne", "t-SNE projection"), ("umap", "UMAP projection")):
+        command = analyses.add_parser(method, parents=[common], aliases=["t-sne"] if method == "tsne" else [], help=description)
+        command.add_argument("--color-by", choices=["none", "split", "log-variance"], default="none")
+        if method == "tsne":
+            command.add_argument("--perplexity", type=float, default=5.0)
+        if method == "umap":
+            command.add_argument("--n-neighbors", type=int, default=15)
+            command.add_argument("--min-dist", type=float, default=0.1)
+        command.set_defaults(handler=_analysis_projection, analysis_method=method)
+
+    decay = analyses.add_parser("decay", parents=[common], help="Similarity along decoded latent interpolations")
+    decay.add_argument("--model", required=True, help="Matching composed-model checkpoint")
+    decay.add_argument("--similarity", choices=["selfies-jaccard", "morgan"], default="selfies-jaccard")
+    decay.add_argument("--n-pairs", type=int, default=50)
+    decay.add_argument("--n-steps", type=int, default=11)
+    decay.add_argument("--batch-size", type=int, default=256)
+    decay.add_argument("--device", default="cpu")
+    decay.add_argument("--fp-radius", type=int, default=2)
+    decay.add_argument("--fp-bits", type=int, default=2048)
+    decay.set_defaults(handler=_analysis_decay)
+
+    export = analyses.add_parser("export", help="Export richer latents from an existing checkpoint")
+    export.add_argument("--model", required=True)
+    export.add_argument("--data", required=True, help="Token-index representation NPZ archive")
+    export.add_argument("--out", required=True, help="Destination latent NPZ archive")
+    export.add_argument("--batch-size", type=int, default=4096)
+    export.add_argument("--device", default="cpu")
+    export.set_defaults(handler=_analysis_export)
     return parser
 
 
@@ -187,6 +224,36 @@ def _postprocess(args):
     )
     for path in paths:
         print(f"Plot: {path}")
+
+
+def _analysis_projection(args):
+    from analysis.pipeline import create_projection
+
+    result = create_projection(
+        args.latent, args.analysis_method, output=args.out, n_sample=args.n_sample,
+        seed=args.seed, split=args.split, color_by=args.color_by,
+        perplexity=getattr(args, "perplexity", 5.0),
+        n_neighbors=getattr(args, "n_neighbors", 15), min_dist=getattr(args, "min_dist", 0.1),
+    )
+    print(f"Figure: {result.figure_path}\nNumeric results: {result.data_path}")
+
+
+def _analysis_decay(args):
+    from analysis.pipeline import create_decay
+
+    figure, data = create_decay(
+        args.latent, args.model, output=args.out, n_sample=args.n_sample, seed=args.seed,
+        split=args.split, device=args.device, n_pairs=args.n_pairs, n_steps=args.n_steps,
+        similarity=args.similarity, batch_size=args.batch_size,
+        fp_radius=args.fp_radius, fp_bits=args.fp_bits,
+    )
+    print(f"Figure: {figure}\nNumeric results: {data}")
+
+
+def _analysis_export(args):
+    from analysis.pipeline import export_latents
+
+    export_latents(args.model, args.data, args.out, device=args.device, batch_size=args.batch_size)
 
 
 if __name__ == "__main__":
