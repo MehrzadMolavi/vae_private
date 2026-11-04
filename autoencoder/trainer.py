@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import random
 from typing import Any, Callable
 
@@ -12,6 +12,7 @@ from torch.utils.tensorboard import SummaryWriter
 
 from autoencoder.base import AutoencoderOutput, BaseAutoencoder
 from autoencoder.metrics import compute_elbo, compute_recon_quality
+from autoencoder.schedules import KLDWeightSchedule
 
 
 __all__ = [
@@ -39,7 +40,7 @@ class AutoencoderTrainingConfig:
     lr_dec : float
         Decoder learning rate.
     kld_alpha : float
-        Weight applied to the KL-divergence term.
+        Target weight applied to the KL-divergence term.
     device : Any
         Torch device used for training.
     log_dir : str | None, optional
@@ -60,6 +61,13 @@ class AutoencoderTrainingConfig:
     train_quality_batches : int, optional
         Number of training batches used for quality checks.
         Default: ``5``.
+    kld_warmup_epochs : int, optional
+        Epochs to ramp the KL weight from zero to kld_alpha. Zero disables warmup.
+        Default: ``0``.
+    kld_cycle_epochs : int | None, optional
+        Repeat the warmup every this many epochs, holding the target after each ramp.
+        None performs warmup only once. Must be at least kld_warmup_epochs.
+        Default: ``None``.
     """
 
     size_s: int
@@ -75,6 +83,8 @@ class AutoencoderTrainingConfig:
     early_stopping_patience: int | None = 20
     early_stopping_min_quality: float = 60.0
     train_quality_batches: int = 5
+    kld_warmup_epochs: int = 0
+    kld_cycle_epochs: int | None = None
 
 
 @dataclass
@@ -175,6 +185,9 @@ class AutoencoderTrainer:
 
         self.model = model.to(config.device)
         self.config = config
+        self.kld_schedule = KLDWeightSchedule(
+            config.kld_alpha, config.kld_warmup_epochs, config.kld_cycle_epochs
+        )
         self.batch_adapter = batch_adapter
         self.loss_fn = loss_fn or self._default_vae_loss
         self.metric_fn = metric_fn
@@ -207,6 +220,7 @@ class AutoencoderTrainer:
         history: dict[str, list[float | int]] = {
             "epoch": [],
             "loss": [],
+            "kld_alpha": [],
             "report_epoch": [],
             "train_quality": [],
             "valid_quality": [],
@@ -217,10 +231,13 @@ class AutoencoderTrainer:
 
         try:
             for epoch in range(1, self.config.num_epochs + 1):
+                kld_alpha = self.kld_schedule(epoch)
                 avg_loss = self._train_epoch(train_loader, epoch)
                 history["epoch"].append(epoch)
                 history["loss"].append(avg_loss)
+                history["kld_alpha"].append(kld_alpha)
                 writer.add_scalar("Loss/train", avg_loss, epoch)
+                writer.add_scalar("KL/alpha", kld_alpha, epoch)
 
                 if epoch % self.config.report_every != 0 and epoch != self.config.num_epochs:
                     continue
@@ -241,6 +258,7 @@ class AutoencoderTrainer:
                 print(
                     f"Epoch {epoch:4d} | "
                     f"loss {avg_loss:.4f} | "
+                    f"KL weight {kld_alpha:.4g} | "
                     f"train {train_quality:.1f}% | "
                     f"val {valid_quality:.1f}%"
                 )
@@ -322,12 +340,15 @@ class AutoencoderTrainer:
             Mean scalar loss across training batches.
         """
         self.model.train()
+        # Give custom losses the effective weight without overwriting the target
+        # in the original config or the saved checkpoint settings.
+        epoch_config = replace(self.config, kld_alpha=self.kld_schedule(epoch))
         epoch_loss = 0.0
         num_batches = 0
 
         for batch in train_loader:
             batch_x, output = self._run_model_on_batch(batch)
-            loss = self.loss_fn(batch_x, output, self.config)
+            loss = self.loss_fn(batch_x, output, epoch_config)
 
             if not torch.isfinite(loss):
                 raise RuntimeError(

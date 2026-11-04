@@ -8,6 +8,8 @@ from typing import Any
 import math
 import yaml
 
+from autoencoder.schedules import KLDWeightSchedule
+
 PATH_CONFIG_DEFAULT = Path(__file__).resolve().parent / "configs" / "autoencoder.yaml"
 
 
@@ -100,8 +102,14 @@ class TrainingSettings:
         Learning rate for decoder parameters.
         Default: ``0.001``.
     kld_alpha : float, optional
-        Nonnegative weight multiplying the Gaussian KL-divergence term.
+        Target nonnegative weight multiplying the Gaussian KL-divergence term.
         Default: ``1.0``.
+    kld_warmup_epochs : int, optional
+        Epochs to ramp from zero to kld_alpha; zero disables warmup.
+        Default: ``0``.
+    kld_cycle_epochs : int | None, optional
+        Total length of each repeated ramp-and-hold cycle, or None for one warmup.
+        Default: ``None``.
     """
 
     batch_size: int = 256
@@ -109,6 +117,8 @@ class TrainingSettings:
     lr_enc: float = 0.0001
     lr_dec: float = 0.0001
     kld_alpha: float = 1.0
+    kld_warmup_epochs: int = 0
+    kld_cycle_epochs: int | None = None
 
 
 @dataclass(frozen=True)
@@ -171,7 +181,12 @@ class ExperimentSettings:
         if latent_dim is not None:
             model += f"_ld{latent_dim}"
         t = self.training
-        return f"{model}_ep{t.num_epochs}_bs{t.batch_size}_kld{t.kld_alpha:g}_lr{t.lr_enc:g}"
+        name = f"{model}_ep{t.num_epochs}_bs{t.batch_size}_kld{t.kld_alpha:g}_lr{t.lr_enc:g}"
+        if t.kld_warmup_epochs:
+            name += f"_warmup{t.kld_warmup_epochs}"
+        if t.kld_cycle_epochs is not None:
+            name += f"_cycle{t.kld_cycle_epochs}"
+        return name
 
     @property
     def tensorboard_log_dir(self):
@@ -482,7 +497,14 @@ def load_config(path: str | Path | None = None) -> ExperimentSettings:
         ):
             raise ValueError(f"Invalid training.{name}")
         rates[name] = numeric
-    training = TrainingSettings(training.batch_size, training.num_epochs, **rates)
+    training = TrainingSettings(
+        training.batch_size,
+        training.num_epochs,
+        **rates,
+        kld_warmup_epochs=training.kld_warmup_epochs,
+        kld_cycle_epochs=training.kld_cycle_epochs,
+    )
+    KLDWeightSchedule(training.kld_alpha, training.kld_warmup_epochs, training.kld_cycle_epochs)
     settings = _settings(
         ExperimentSettings,
         "experiment",

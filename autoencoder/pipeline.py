@@ -190,6 +190,8 @@ def train_autoencoder(
         lr_enc=settings.training.lr_enc,
         lr_dec=settings.training.lr_dec,
         kld_alpha=settings.training.kld_alpha,
+        kld_warmup_epochs=settings.training.kld_warmup_epochs,
+        kld_cycle_epochs=settings.training.kld_cycle_epochs,
         device=device,
         log_dir=settings.tensorboard_log_dir,
     )

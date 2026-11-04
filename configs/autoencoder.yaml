@@ -31,3 +31,5 @@ training:
   lr_enc: 0.0001
   lr_dec: 0.0001
   kld_alpha: 1.0
+  kld_warmup_epochs: 0  # Set e.g. 20 to ramp from zero to kld_alpha.
+  kld_cycle_epochs: null  # Set e.g. 50 to repeat the ramp every 50 epochs.

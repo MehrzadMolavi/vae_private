@@ -92,7 +92,40 @@ training:
   lr_enc: 0.001
   lr_dec: 0.001
   kld_alpha: 1.0
+  kld_warmup_epochs: 0
+  kld_cycle_epochs: null
 ```
+
+### KL warmup
+
+`kld_alpha` is the target KL **weight** in the loss
+`reconstruction_loss + kld_alpha * KL`, rather than a target measured divergence.
+Set `kld_warmup_epochs` to linearly increase this weight from zero in epoch 1
+to the target in the specified epoch, then keep it at the target:
+
+```yaml
+training:
+  kld_alpha: 0.5
+  kld_warmup_epochs: 20
+  kld_cycle_epochs: null
+```
+
+For cyclic warmup, set `kld_cycle_epochs` to the total cycle length. For example,
+with `kld_warmup_epochs: 20` and `kld_cycle_epochs: 50`, epochs 1–20 ramp from
+zero to 0.5, epochs 21–50 hold at 0.5, and epoch 51 restarts at zero. Each
+cycle repeats for as long as training runs. The cycle length must be at least
+the warmup length; setting them equal repeats the ramp without a hold phase.
+
+The default `kld_warmup_epochs: 0` keeps the weight constant and requires
+`kld_cycle_epochs: null`. A one-epoch warmup uses the target immediately.
+The weight is fixed across batches within each epoch. Early stopping still
+applies, so a run may stop before the ramp completes.
+
+Effective weights are recorded per epoch in `history["kld_alpha"]` and
+TensorBoard's `KL/alpha`. Checkpoints retain the target, schedule settings,
+and weight history. Run names include enabled warmup and cycle durations.
+Custom losses receive the effective weight through their config argument;
+the original trainer config retains the target.
 
 Load settings in a dataset script:
 
@@ -154,6 +187,8 @@ train_config = AutoencoderTrainingConfig(
     lr_enc=settings.training.lr_enc,
     lr_dec=settings.training.lr_dec,
     kld_alpha=settings.training.kld_alpha,
+    kld_warmup_epochs=settings.training.kld_warmup_epochs,
+    kld_cycle_epochs=settings.training.kld_cycle_epochs,
     device=device,
     log_dir=settings.tensorboard_log_dir,
 )

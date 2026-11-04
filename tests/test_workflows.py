@@ -13,6 +13,7 @@ from config import load_config, load_data_config
 from autoencoder.models import build_autoencoder_model
 from autoencoder.metrics import compute_elbo, compute_recon_quality
 from autoencoder.trainer import AutoencoderTrainer, AutoencoderTrainingConfig
+from autoencoder.schedules import KLDWeightSchedule
 from preprocessing import load_autoencoder_dataset
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -106,6 +107,7 @@ def test_train_export_and_reload(tmp_path):
     model = build_autoencoder_model(saved["architecture"], **saved["config"])
     model.load_state_dict(saved["state_dict"])
     assert checkpoint["configs"]["experiment"]["seed"] == 7
+    assert checkpoint["metadata"]["history"]["kld_alpha"] == [1.0]
     assert "runtime" not in checkpoint["configs"]["experiment"]
     assert saved["config"]["size_z"] == 2
     with np.load("latent.npz") as latent:
@@ -304,3 +306,105 @@ def test_validation_accuracy_weights_real_tokens_across_batches(tmp_path):
     with patch.object(trainer, "_run_model_on_batch", side_effect=batches):
         # Four correct tokens in the first batch, one incorrect token in the last.
         assert trainer.evaluate_quality([None, None]) == 80.0
+
+
+@pytest.mark.parametrize(
+    "target, warmup, cycle, expected",
+    [
+        (0.6, 0, None, [0.6] * 7),
+        (0.6, 1, None, [0.6] * 7),
+        (0.6, 3, None, [0.0, 0.3, 0.6, 0.6, 0.6, 0.6, 0.6]),
+        (0.9, 10, None, [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6]),
+        (0.6, 3, 5, [0.0, 0.3, 0.6, 0.6, 0.6, 0.0, 0.3]),
+        (0.6, 3, 3, [0.0, 0.3, 0.6, 0.0, 0.3, 0.6, 0.0]),
+        (0.6, 1, 1, [0.6] * 7),
+        (0.0, 3, 5, [0.0] * 7),
+    ],
+)
+def test_kl_schedule_boundaries(target, warmup, cycle, expected):
+    schedule = KLDWeightSchedule(target, warmup, cycle)
+    assert [schedule(epoch) for epoch in range(1, 8)] == pytest.approx(expected)
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"kld_warmup_epochs": -1},
+        {"kld_warmup_epochs": True},
+        {"kld_warmup_epochs": 2.5},
+        {"kld_cycle_epochs": 5},  # A cycle requires enabled warmup.
+        {"kld_warmup_epochs": 5, "kld_cycle_epochs": 4},
+        {"kld_warmup_epochs": 3, "kld_cycle_epochs": 0},
+        {"kld_warmup_epochs": 3, "kld_cycle_epochs": False},
+        {"kld_warmup_epochs": 3, "kld_cycle_epochs": 3.5},
+    ],
+)
+def test_invalid_kl_schedule_configuration_is_rejected(tmp_path, values):
+    with pytest.raises(ValueError, match="kld_"):
+        load_config(write_config(tmp_path / "invalid.yaml", {"training": values}))
+    trainer = make_trainer(tmp_path, epochs=1)
+    for key, value in values.items():
+        setattr(trainer.config, key, value)
+    with pytest.raises(ValueError, match="kld_"):
+        AutoencoderTrainer(trainer.model, trainer.config)
+
+
+@pytest.mark.parametrize("cycle", [None, 3, 5])
+def test_kl_warmup_reaches_loss_logs_and_checkpoint(tmp_path, cycle):
+    from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
+
+    path = Path(training_config(tmp_path))
+    values = yaml.safe_load(path.read_text())
+    values["training"].update(
+        num_epochs=7, kld_alpha="0.6", kld_warmup_epochs=3, kld_cycle_epochs=cycle
+    )
+    write_config(path, values)
+    settings = load_config(path)
+    expected = [KLDWeightSchedule(0.6, 3, cycle)(epoch) for epoch in range(1, 8)]
+    assert settings.training.kld_warmup_epochs == 3
+    assert settings.training.kld_cycle_epochs == cycle
+    assert "_warmup3" in settings.run_name
+    if cycle is not None:
+        assert f"_cycle{cycle}" in settings.run_name
+
+    with patch("autoencoder.trainer.compute_elbo", wraps=compute_elbo) as loss:
+        assert main(["nhc", "train", "--config", str(path), "--no-latent-export"]) == 0
+    # The fixture has eight training rows and batch_size=4: two calls per epoch.
+    weights = [call.kwargs["kld_alpha"] for call in loss.call_args_list]
+    assert weights == pytest.approx([weight for weight in expected for _ in range(2)])
+
+    checkpoint = torch.load("model.pt", map_location="cpu", weights_only=True)
+    history = checkpoint["metadata"]["history"]
+    assert history["kld_alpha"] == pytest.approx(expected)
+    assert np.isfinite(history["loss"]).all()
+    for key in ("experiment", "training"):
+        saved = checkpoint["configs"][key]
+        saved_training = saved["training"] if key == "experiment" else saved
+        assert saved_training["kld_alpha"] == 0.6
+        assert saved_training["kld_warmup_epochs"] == 3
+        # The checkpoint serializer omits None-valued optional fields.
+        assert saved_training.get("kld_cycle_epochs") == cycle
+
+    events = EventAccumulator(settings.tensorboard_log_dir).Reload()
+    logged = events.Scalars("KL/alpha")
+    assert [event.step for event in logged] == list(range(1, 8))
+    assert [event.value for event in logged] == pytest.approx(expected)
+
+
+def test_custom_loss_receives_warmup_weight_without_changing_target(tmp_path):
+    trainer = make_trainer(tmp_path, epochs=4)
+    trainer.config.kld_warmup_epochs = 3
+    trainer.config.kld_cycle_epochs = 3
+    received = []
+
+    def custom_loss(target, output, config):
+        received.append(config.kld_alpha)
+        return trainer._default_vae_loss(target, output, config)
+
+    trainer = AutoencoderTrainer(trainer.model, trainer.config, loss_fn=custom_loss)
+    target = torch.tensor([[[1., 0.], [0., 1.]]])
+    batches = [(target.flatten(1), target, None)]
+    result = trainer.fit(batches, batches)
+    assert received == pytest.approx([0.0, 0.5, 1.0, 0.0])
+    assert result.history["kld_alpha"] == pytest.approx(received)
+    assert trainer.config.kld_alpha == 1.0
