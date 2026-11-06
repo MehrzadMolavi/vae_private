@@ -87,6 +87,10 @@ cli nhc postprocess \
 
 ## Latent-space analysis
 
+For guided Python walkthroughs without the CLI, see [Bootcamp/README.md](Bootcamp/README.md):
+one notebook explains saved-latent PCA and another inspects and trains the VAE on
+a laptop-sized subset using the existing project APIs.
+
 Run individual analyses through the top-level `analysis` command. These commands
 use saved files and do not retrain the autoencoder:
 
