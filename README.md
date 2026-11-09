@@ -1,5 +1,8 @@
 # Data-Driven Design of Gold Nanoclusters
 
+For detailed flowchart images of the training CLI and YAML configuration,
+see [workflow/README.md](workflow/README.md).
+
 ## Symbols
 
 * ``size_b``: batch size
