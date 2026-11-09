@@ -1,8 +1,5 @@
 # Detailed flowcharts: `config.py` and YAML
 
-Main flowchart image: [zoomable SVG](config.svg) or [PNG](config.png).
-All five configuration figures are linked in the [image index](README.md).
-
 The root [config.py](../config.py) translates YAML dictionaries into Python
 settings objects. It exposes two separate loaders:
 
