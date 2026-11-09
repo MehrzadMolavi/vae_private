@@ -26,40 +26,40 @@ def build_parser():
         aliases=["representations"],
         help="Generate a token-index NPZ dataset",
     )
-    generate.add_argument("--config", required=True)
-    generate.add_argument("--output", help="Override the destination NPZ file")
+    generate.add_argument("-c", "--config", required=True)
+    generate.add_argument("-o", "--output", help="Override the destination NPZ file")
     xyz = generate.add_mutually_exclusive_group()
     xyz.add_argument("--xyz-dir", help="Create the original XYZ category folders")
     xyz.add_argument("--no-xyz-dir", action="store_true")
-    generate.add_argument("--cores", type=int)
+    generate.add_argument("-np", "--nprocs", type=int)
     generate.add_argument("--skip-roundtrip-check", action="store_true")
     generate.set_defaults(handler=_generate)
 
     train = workflows.add_parser("train", help="Train from a saved representation file")
-    train.add_argument("--config", required=True)
-    train.add_argument("--data", help="Override the representation NPZ path")
-    train.add_argument("--latent-output", help="Override the latent NPZ path")
+    train.add_argument("-c", "--config", required=True)
+    train.add_argument("-d", "--data", help="Override the representation NPZ path")
+    train.add_argument("-lo", "--latent-output", help="Override the latent NPZ path")
     train.add_argument("--no-latent-export", action="store_true")
     train.set_defaults(handler=_train)
 
     postprocess = workflows.add_parser("postprocess", help="Save PCA and t-SNE plots")
-    postprocess.add_argument("--latent-output", required=True)
-    postprocess.add_argument("--run-name", required=True)
-    postprocess.add_argument("--latent-dim", type=int)
-    postprocess.add_argument("--kld-alpha", type=float)
+    postprocess.add_argument("-lo", "--latent-output", required=True)
+    postprocess.add_argument("-n", "--run-name", required=True)
+    postprocess.add_argument("-ld", "--latent-dim", type=int)
+    postprocess.add_argument("-a", "--kld-alpha", type=float)
     postprocess.set_defaults(handler=_postprocess)
 
     analysis = commands.add_parser("analysis", help="Analyze saved latent spaces without retraining")
     analyses = analysis.add_subparsers(dest="analysis", required=True)
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--latent", required=True, help="Saved latent NPZ archive")
-    common.add_argument("--out", help="Figure output; numeric results are saved beside it as .npz")
-    common.add_argument("--n-sample", type=int, help="Maximum number of rows sampled without replacement")
-    common.add_argument("--seed", type=int, default=42)
-    common.add_argument("--split", choices=["all", "train", "valid", "test"], default="all")
-    for method, description in (("pca", "PCA projection"), ("tsne", "t-SNE projection"), ("umap", "UMAP projection")):
+    common.add_argument("-l", "--latent", required=True, help="Saved latent NPZ archive")
+    common.add_argument("-o", "--out", help="Figure output; numeric results are saved beside it as .npz")
+    common.add_argument("-n", "--n-sample", type=int, help="Maximum number of rows sampled without replacement")
+    common.add_argument("-se", "--seed", type=int, default=42)
+    common.add_argument("-sp", "--split", choices=["all", "train", "valid", "test"], default="all")
+    for method, description in (("pca", "PCA projection"), ("tsne", "t-SNE projection"), ("umap", "UMAP projection"), ('flodr', "FloDR projection")):
         command = analyses.add_parser(method, parents=[common], aliases=["t-sne"] if method == "tsne" else [], help=description)
-        command.add_argument("--color-by", choices=["none", "split", "log-variance"], default="none")
+        command.add_argument("-cl", "--color-by", choices=["none", "split", "log-variance"], default="none")
         if method == "tsne":
             command.add_argument("--perplexity", type=float, default=5.0)
         if method == "umap":
@@ -68,22 +68,22 @@ def build_parser():
         command.set_defaults(handler=_analysis_projection, analysis_method=method)
 
     decay = analyses.add_parser("decay", parents=[common], help="Similarity along decoded latent interpolations")
-    decay.add_argument("--model", required=True, help="Matching composed-model checkpoint")
-    decay.add_argument("--similarity", choices=["selfies-jaccard", "morgan"], default="selfies-jaccard")
-    decay.add_argument("--n-pairs", type=int, default=50)
-    decay.add_argument("--n-steps", type=int, default=11)
-    decay.add_argument("--batch-size", type=int, default=256)
-    decay.add_argument("--device", default="cpu")
-    decay.add_argument("--fp-radius", type=int, default=2)
-    decay.add_argument("--fp-bits", type=int, default=2048)
+    decay.add_argument("-m", "--model", required=True, help="Matching composed-model checkpoint")
+    decay.add_argument("-s", "--similarity", choices=["selfies-jaccard", "morgan"], default="selfies-jaccard")
+    decay.add_argument("-np", "--n-pairs", type=int, default=50)
+    decay.add_argument("-ns", "--n-steps", type=int, default=11)
+    decay.add_argument("-bs", "--batch-size", type=int, default=256)
+    decay.add_argument("-dv", "--device", default="cpu")
+    decay.add_argument("-fpr", "--fp-radius", type=int, default=2)
+    decay.add_argument("-fpb", "--fp-bits", type=int, default=2048)
     decay.set_defaults(handler=_analysis_decay)
 
     export = analyses.add_parser("export", help="Export richer latents from an existing checkpoint")
-    export.add_argument("--model", required=True)
-    export.add_argument("--data", required=True, help="Token-index representation NPZ archive")
-    export.add_argument("--out", required=True, help="Destination latent NPZ archive")
-    export.add_argument("--batch-size", type=int, default=4096)
-    export.add_argument("--device", default="cpu")
+    export.add_argument("-m", "--model", required=True)
+    export.add_argument("-d", "--data", required=True, help="Token-index representation NPZ archive")
+    export.add_argument("-o", "--out", required=True, help="Destination latent NPZ archive")
+    export.add_argument("-bs", "--batch-size", type=int, default=4096)
+    export.add_argument("-dv", "--device", default="cpu")
     export.set_defaults(handler=_analysis_export)
     return parser
 
@@ -194,7 +194,7 @@ def _generate(args):
         path_output=args.output,
         path_xyz_dir=args.xyz_dir,
         create_xyz_dir=not args.no_xyz_dir,
-        cores=args.cores,
+        cores=args.nprocs,
         validate_roundtrip=False if args.skip_roundtrip_check else None,
     )
     print(f"Representations: {result.path_output}")
