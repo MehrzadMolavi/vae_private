@@ -66,12 +66,14 @@ class DimensionalityReducer:
             Coordinates, figure path, and NPZ sidecar path.  The sidecar also
             includes the explained-variance ratios.
         """
-        from sklearn.decomposition import PCA
+        from cuml.decomposition import PCA
 
         if len(self.dataset.embeddings) < 2:
             raise ValueError("PCA requires at least two latent rows")
         reducer = PCA(n_components=min(2, *self.dataset.embeddings.shape))
         points = reducer.fit_transform(self.dataset.embeddings)
+        if hasattr(points, "get"):
+            points = points.get()
         if points.shape[1] == 1:
             points = np.column_stack((points[:, 0], np.zeros(len(points))))
         return self._save(points, "pca", save_path, color_by, title, {
@@ -98,7 +100,7 @@ class DimensionalityReducer:
         ProjectionResult
             Figure and row-aligned numeric results.
         """
-        from sklearn.manifold import TSNE
+        from cuml.manifold import TSNE
 
         _seed(seed)
         if len(self.dataset.embeddings) < 3:
@@ -109,8 +111,12 @@ class DimensionalityReducer:
         points = TSNE(
             n_components=2, perplexity=perplexity, random_state=seed,
             init="pca" if self.dataset.embeddings.shape[1] >= 2 else "random",
+            method="fft",
         ).fit_transform(self.dataset.embeddings)
+        if hasattr(points, "get"):
+            points = points.get()
         return self._save(points, "tsne", save_path, color_by, title, {"perplexity": perplexity, "seed": seed})
+
 
     def run_umap(self, save_path, *, n_neighbors=15, min_dist=0.1, seed=42, color_by="none", title=None):
         """Run a seeded two-dimensional UMAP projection.
@@ -124,7 +130,7 @@ class DimensionalityReducer:
         ProjectionResult
             Figure and row-aligned numeric results.
         """
-        from umap import UMAP
+        from cuml.manifold import UMAP
 
         _seed(seed)
         if len(self.dataset.embeddings) < 3:
@@ -136,8 +142,10 @@ class DimensionalityReducer:
         n_neighbors = min(n_neighbors, len(self.dataset.embeddings) - 1)
         points = UMAP(
             n_components=2, n_neighbors=n_neighbors, min_dist=min_dist,
-            random_state=seed, n_jobs=1, init="random",
+            random_state=seed, init="random",
         ).fit_transform(self.dataset.embeddings)
+        if hasattr(points, "get"):
+            points = points.get()
         return self._save(points, "umap", save_path, color_by, title, {
             "n_neighbors": n_neighbors, "min_dist": min_dist, "seed": seed,
         })
