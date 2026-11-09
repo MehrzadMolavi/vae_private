@@ -142,6 +142,78 @@ class DimensionalityReducer:
             "n_neighbors": n_neighbors, "min_dist": min_dist, "seed": seed,
         })
 
+    def run_flodr(
+        self,
+        save_path,
+        *,
+        w=2.0,
+        axes="variance",
+        density=True,
+        max_iter=None,
+        seed=42,
+        device=None,
+        verbose=True,
+        color_by="split",
+        title=None,
+    ):
+        """Run a seeded two-dimensional FloDR projection.
+
+        Parameters
+        ----------
+        save_path
+            Figure destination.
+        w
+            Weight of the distance-order preservation term.
+        axes
+            Initialization geometry: ``"variance"`` or ``"heat"``.
+        density
+            Whether to fit the residual density.
+        max_iter
+            Number of training steps. Defaults to FloDR's internal default.
+        seed
+            Random seed.
+        device
+            Computation device. Defaults to automatic device selection.
+        verbose
+            Whether to display the training progress bar.
+        color_by, title
+            Plot styling forwarded to :func:`save_projection_figure`.
+
+        Returns
+        -------
+        ProjectionResult
+            Figure and row-aligned numeric results.
+        """
+        from flodr import FloDR
+
+        _seed(seed)
+
+        if len(self.dataset.embeddings) < 3:
+            raise ValueError("FloDR requires at least three latent rows")
+
+        points = FloDR(n_components=2,
+                       w=w,
+                       axes=axes,
+                       density=density,
+                       max_iter=max_iter,
+                       random_state=seed,
+                       device=device,
+                       verbose=verbose).fit_transform(self.dataset.embeddings)
+        return self._save(
+            points,
+            "flodr",
+            save_path,
+            color_by,
+            title,
+            {
+                "w": w,
+                "axes": axes,
+                "density": density,
+                "max_iter": 3600,
+                "seed": seed,
+            },
+        )
+
     def _save(self, points, method, path, color_by, title, parameters):
         """Validate coordinates and save the figure plus provenance NPZ."""
         path = figure_path(path)

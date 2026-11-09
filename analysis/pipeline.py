@@ -63,6 +63,8 @@ def create_projection(latent_path, method, *, output=None, n_sample=None, seed=4
         result = reducer.run_tsne(path, perplexity=perplexity, seed=seed, **options)
     elif method == "umap":
         result = reducer.run_umap(path, n_neighbors=n_neighbors, min_dist=min_dist, seed=seed, **options)
+    elif method == "flodr":
+        result = reducer.run_flodr(path, w=0.2, axes='variance', density=True, max_iter=None, seed=seed, device=None, verbose=True, **options)
     else:
         raise ValueError("Projection method must be pca, tsne, or umap")
     print(f"Selected latent rows: {len(data.embeddings)}")

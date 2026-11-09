@@ -83,7 +83,7 @@ def save_projection_figure(points, method, path, dataset, color_by="none", title
         ax.scatter(points[:, 0], points[:, 1], s=12, alpha=0.7)
     else:
         raise ValueError("color_by must be none, split, or log-variance")
-    label = {"pca": "PC", "tsne": "t-SNE", "umap": "UMAP"}[method]
+    label = {"pca": "PC", "tsne": "t-SNE", "umap": "UMAP", 'flodr': 'FloDR'}[method]
     ax.set(title=title or f"Latent space ({label})", xlabel=f"{label} 1", ylabel=f"{label} 2")
     fig.tight_layout()
     fig.savefig(path, dpi=200)
