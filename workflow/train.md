@@ -1,7 +1,5 @@
 # Detailed flowchart: `cli nhc train`
 
-Image files: [zoomable SVG](train.svg) or [PNG](train.png).
-
 Run from the project root:
 
 ```bash
