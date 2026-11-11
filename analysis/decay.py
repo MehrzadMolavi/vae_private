@@ -224,7 +224,10 @@ class LatentDistance:
         The method temporarily switches the model to evaluation mode, disables
         gradient recording, and restores its previous training/evaluation state.
         """
+        from autoencoder.tokens import decode_tokens
+
         parameter = next(self.model.parameters())
+        index_to_symbol = dict(enumerate(self.symbols))
         decoded = []
         was_training = self.model.training
         try:
@@ -236,7 +239,7 @@ class LatentDistance:
                     if logits.shape != (len(z), self.size_s, len(self.symbols)) or not torch.isfinite(logits).all():
                         raise ValueError("Decoder must return finite (batch, sequence, vocabulary) logits")
                     for row in logits.argmax(dim=-1).cpu().tolist():
-                        decoded.append("".join(self.symbols[index] for index in row if self.symbols[index] != "[nop]"))
+                        decoded.append(decode_tokens(row, index_to_symbol))
         finally:
             self.model.train(was_training)
         return decoded

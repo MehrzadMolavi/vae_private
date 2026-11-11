@@ -87,6 +87,8 @@ def expected_improvement(X_candidates, gp, y_best_neg, xi=XI):
 
 def decode_latent_to_selfies(z_vector, decoder, max_seq_len, symbol_to_index, device=DEVICE):
     """Decode a single latent vector through the VAE decoder to a SELFIES string."""
+    from autoencoder.tokens import decode_tokens
+
     idx_to_symbol = {v: k for k, v in symbol_to_index.items()}
     decoder.eval()
     with torch.no_grad():
@@ -97,15 +99,12 @@ def decode_latent_to_selfies(z_vector, decoder, max_seq_len, symbol_to_index, de
         )
         if hasattr(decoder, "max_seq_len"):
             decoder.max_seq_len = max_seq_len
+        if hasattr(decoder, "size_s"):
+            decoder.size_s = max_seq_len
         logits = decoder(z_t)
         tokens = logits[0].argmax(dim=1).tolist()
 
-    selfies_str = "".join(
-        idx_to_symbol.get(t, "")
-        for t in tokens
-        if idx_to_symbol.get(t, "") not in ("[nop]", "")
-    )
-    return selfies_str
+    return decode_tokens(tokens, idx_to_symbol)
 
 
 def run_bo(

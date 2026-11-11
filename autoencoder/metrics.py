@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import torch
 
+from autoencoder.tokens import EOS_TOKEN, decode_tokens
+
 
 __all__ = [
     "cross_entropy",
     "compute_elbo",
     "compute_recon_quality",
+    "compute_sequence_quality",
+    "compute_molecule_metrics",
 ]
 
 
@@ -87,7 +91,9 @@ def compute_elbo(
     return recon_loss + kld_alpha * kld
 
 
-def compute_recon_quality(batch_x: torch.Tensor, logits: torch.Tensor) -> float:
+def compute_recon_quality(
+    batch_x: torch.Tensor, logits: torch.Tensor, eos_index: int | None = None,
+) -> float:
     """Compute token-level reconstruction accuracy as a percentage.
 
     Parameters
@@ -109,9 +115,56 @@ def compute_recon_quality(batch_x: torch.Tensor, logits: torch.Tensor) -> float:
     accuracy rather than whole-molecule exact-match accuracy.
     """
     mask = _real_token_mask(batch_x, logits)
+    if eos_index is not None:
+        mask &= batch_x.argmax(dim=-1) != eos_index  # Report chemical tokens separately from EOS.
     if not mask.any():
         return 0.0
     pred_idx = logits.argmax(dim=-1)
     true_idx = batch_x.argmax(dim=-1)
-    quality = 100.0 * (pred_idx == true_idx)[mask].float().mean()
+    matches = pred_idx == true_idx
+    if eos_index is not None:
+        matches &= (pred_idx == eos_index).cumsum(dim=1) == 0
+    quality = 100.0 * matches[mask].float().mean()
     return quality.item()
+
+
+def compute_sequence_quality(batch_x, logits):
+    """Percentage matching all target tokens, including the learned EOS."""
+    mask = _real_token_mask(batch_x, logits)
+    matches = (logits.argmax(dim=-1) == batch_x.argmax(dim=-1)) | ~mask
+    exact = matches.all(dim=1) & mask.any(dim=1)
+    return 100.0 * exact.float().mean().item() if len(exact) else 0.0
+
+
+def compute_molecule_metrics(targets, predictions, symbols):
+    """Compare full decoded molecules; invalid or missing-EOS outputs count as failures."""
+    import selfies as sf
+    from rdkit import Chem, rdBase
+
+    mapping = dict(enumerate(symbols))
+    eos_index = symbols.index(EOS_TOKEN)
+    canonical = {}
+
+    def molecule(sequence):
+        text = decode_tokens(sequence, mapping)
+        if text not in canonical:
+            try:
+                mol = Chem.MolFromSmiles(sf.decoder(text)) if text else None
+                canonical[text] = Chem.MolToSmiles(mol) if mol is not None else None
+            except (ValueError, sf.DecoderError):
+                canonical[text] = None
+        return canonical[text]
+
+    correct = valid = terminated = 0
+    with rdBase.BlockLogs():  # Invalid predictions are counted, without flooding training logs.
+        for target, prediction in zip(targets.tolist(), predictions.tolist()):
+            terminated += eos_index in prediction
+            reference, decoded = molecule(target), molecule(prediction)
+            valid += decoded is not None
+            correct += decoded is not None and reference == decoded
+    scale = 100.0 / len(targets) if len(targets) else 0.0
+    return {
+        "molecule_accuracy": correct * scale,
+        "decode_rate": valid * scale,
+        "termination_rate": terminated * scale,
+    }

@@ -9,7 +9,6 @@ linkers = [
     ("Cc1ccccc1C", "o-phenylene"),
     ("c1cccc2cccc(c12)", "naphthyl"),
     ("Cc1ccc(cc1)C", "xylyl"),
-    ("Cc1ccc(cc1)C", "xylyl"),
     ("CCC", "isopropyl"),
     ("c(c1)cccc1", "m-benzyl"),
     # -------------------------

@@ -10,6 +10,7 @@ import torch
 import torch.nn.functional as F
 
 from autoencoder.pipeline import AutoencoderDatasetBundle
+from autoencoder.tokens import tokenizer_metadata, validate_tokenizer
 
 
 BatchAdapter = Callable[
@@ -209,6 +210,19 @@ def load_autoencoder_dataset(
             unique_symbols = [str(index) for index in range(size_v)]
 
         symbol_to_index = _read_symbol_to_index(payload, unique_symbols)
+        tokenizer = tokenizer_metadata(unique_symbols, size_s)
+        tokenizer.update(size_v=size_v, symbol_to_index=symbol_to_index)
+        for key in ("tokenizer_version", "eos_index", "padding_index"):
+            if key in files:
+                tokenizer[key] = _read_int_scalar(payload, key)
+        validate_tokenizer(tokenizer)
+        if size_s != token_indices.shape[1]:
+            raise ValueError("max_seq_len must match the token matrix width")
+        if np.any(token_indices < 0) or np.any(token_indices > size_v):
+            raise ValueError("Token indices must be between zero and padding_index")
+        if tokenizer["eos_index"] is not None:
+            _validate_sequence_endings(token_indices, tokenizer["eos_index"], size_v)
+        _validate_molecule_splits(metadata, (indices_train, indices_valid, indices_test))
 
     if files:
         print(f"Representation file: {path}")
@@ -296,6 +310,8 @@ def _validate_token_indices(
         raise ValueError(
             f"Expected {key!r} to have shape (size_b, size_s); got {token_indices.shape}."
         )
+    if not np.issubdtype(token_indices.dtype, np.integer):
+        raise ValueError("Token representations must contain integer indices")
     return token_indices
 
 
@@ -313,10 +329,54 @@ def _read_metadata(payload) -> dict[str, np.ndarray]:
         Available smiles, selfies, and names arrays, without reordering.
     """
     metadata = {}
-    for key in ("smiles", "selfies", "names"):
+    for key in ("smiles", "selfies", "names", "molecule_ids"):
         if key in payload.files:
             metadata[key] = np.asarray(payload[key])
     return metadata
+
+
+def _validate_sequence_endings(tokens, eos_index, padding_index):
+    """Each new sequence has one EOS, with only padding after it."""
+    for start in range(0, len(tokens), 8192):
+        batch = tokens[start:start + 8192]  # Check large archives in small chunks.
+        endings = batch == eos_index
+        if not np.all(endings.sum(axis=1) == 1):
+            raise ValueError("Each molecule must contain exactly one EOS token")
+        end = endings.argmax(axis=1)[:, None]
+        after_end = np.arange(batch.shape[1])[None, :] > end
+        if not np.array_equal(batch == padding_index, after_end):
+            raise ValueError("PAD must appear only after EOS; regenerate the representations")
+
+
+def _validate_molecule_splits(metadata, splits):
+    """Disjoint row IDs can still contain the same molecule."""
+    if not any(key in metadata for key in ("molecule_ids", "smiles", "selfies")):
+        return  # Generic numeric datasets do not provide molecular identities.
+    from rdkit import Chem
+
+    cache = {}
+    seen = set()
+    for name, rows in zip(("train", "valid", "test"), splits):
+        current = set()
+        for row in rows:
+            if "molecule_ids" in metadata:
+                identity = str(metadata["molecule_ids"][row])
+            else:
+                if "smiles" in metadata:
+                    smiles = str(metadata["smiles"][row])
+                else:
+                    import selfies as sf
+                    smiles = sf.decoder(str(metadata["selfies"][row]))
+                if smiles not in cache:
+                    molecule = Chem.MolFromSmiles(smiles)
+                    if molecule is None:
+                        raise ValueError(f"Invalid molecular metadata at row {row}")
+                    cache[smiles] = Chem.MolToSmiles(molecule)
+                identity = cache[smiles]
+            if identity in seen:
+                raise ValueError(f"Molecule leakage in {name}; regenerate deduplicated splits")
+            current.add(identity)
+        seen.update(current)
 
 
 def _read_unique_symbols(payload) -> list[str]:

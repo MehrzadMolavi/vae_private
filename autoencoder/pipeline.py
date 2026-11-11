@@ -15,6 +15,7 @@ from autoencoder.base import BaseAutoencoder
 from autoencoder.models import build_autoencoder_model
 from autoencoder.inference import model_fingerprint
 from autoencoder.trainer import AutoencoderTrainer, AutoencoderTrainingConfig, set_seed
+from autoencoder.tokens import tokenizer_metadata, validate_tokenizer
 from config import ExperimentSettings, resolve_device
 
 
@@ -67,6 +68,10 @@ class AutoencoderDatasetBundle:
     unique_symbols: list[str]
     symbol_to_index: dict[str, int]
     metadata: dict[str, np.ndarray] = field(default_factory=dict)
+
+    @property
+    def tokenizer(self):
+        return tokenizer_metadata(self.unique_symbols, self.size_s)
 
 
 @dataclass
@@ -194,6 +199,8 @@ def train_autoencoder(
         kld_cycle_epochs=settings.training.kld_cycle_epochs,
         device=device,
         log_dir=settings.tensorboard_log_dir,
+        eos_index=dataset.tokenizer["eos_index"],
+        symbols=dataset.unique_symbols,
     )
     training_result = AutoencoderTrainer(
         model,
@@ -209,12 +216,7 @@ def train_autoencoder(
     fingerprint = save_autoencoder_checkpoint(
         model=model,
         path_checkpoint=settings.path_model_save,
-        tokenizer={
-            "unique_symbols": dataset.unique_symbols,
-            "symbol_to_index": dataset.symbol_to_index,
-            "size_s": dataset.size_s,
-            "size_v": dataset.size_v,
-        },
+        tokenizer=dataset.tokenizer,
         configs={
             "experiment": settings,
             "training": training_config,
@@ -223,6 +225,9 @@ def train_autoencoder(
             "run_name": settings.run_name,
             "path_source_data": path_source_data,
             "history": history,
+            "best_epoch": training_result.best_epoch,
+            "best_valid_quality": training_result.best_valid_quality,
+            "evaluation_mode": "mean",
         },
     )
 
@@ -249,7 +254,7 @@ def train_autoencoder(
                 "valid": dataset.indices_valid,
                 "test": dataset.indices_test,
             },
-            tokenizer={"unique_symbols": dataset.unique_symbols, "size_s": dataset.size_s, "size_v": dataset.size_v},
+            tokenizer=dataset.tokenizer,
             fingerprint=fingerprint,
             path_checkpoint=settings.path_model_save,
             architecture=model.architecture_name,
@@ -412,7 +417,7 @@ def save_latent_outputs(
         "format_version": np.asarray(2), "embeddings": embeddings,
         "row_indices": np.arange(len(embeddings), dtype=np.int64),
     }
-    reserved = {"embeddings", "mu", "log_var", "row_indices", "split", "model_fingerprint", "run_name", "format_version", "path_source_data", "path_checkpoint", "architecture", "unique_symbols", "size_s", "size_v"}
+    reserved = {"embeddings", "mu", "log_var", "row_indices", "split", "model_fingerprint", "run_name", "format_version", "path_source_data", "path_checkpoint", "architecture", "unique_symbols", "size_s", "size_v", "tokenizer_version", "eos_index", "padding_index"}
     for key, values in (metadata or {}).items():
         values = np.asarray(values)
         if key in reserved or values.ndim != 1 or len(values) != len(embeddings):
@@ -439,9 +444,14 @@ def save_latent_outputs(
             payload[f"{name}_indices"] = indices
         payload["split"] = labels
     if tokenizer is not None:
+        validate_tokenizer(tokenizer)
         payload["unique_symbols"] = np.asarray(tokenizer["unique_symbols"], dtype=str)
         payload["size_s"] = np.asarray(tokenizer["size_s"])
         payload["size_v"] = np.asarray(tokenizer["size_v"])
+        endings = tokenizer_metadata(tokenizer["unique_symbols"], tokenizer["size_s"])
+        for key in ("tokenizer_version", "eos_index", "padding_index"):
+            if endings[key] is not None:
+                payload[key] = np.asarray(endings[key])
     if fingerprint is not None:
         payload["model_fingerprint"] = np.asarray(fingerprint)
     if path_checkpoint is not None:
@@ -503,7 +513,9 @@ def save_autoencoder_checkpoint(
         "metadata": _to_checkpoint_value(metadata or {}),
     }
     if tokenizer is not None:
-        checkpoint["tokenizer"] = _to_checkpoint_value(tokenizer)
+        validate_tokenizer(tokenizer)
+        saved_tokenizer = {**tokenizer_metadata(tokenizer["unique_symbols"], tokenizer["size_s"]), **tokenizer}
+        checkpoint["tokenizer"] = _to_checkpoint_value(saved_tokenizer)
 
     torch.save(checkpoint, path_checkpoint)
     print(f"Model saved to {path_checkpoint}")

@@ -12,6 +12,8 @@ from pathlib import Path
 
 import numpy as np
 
+from autoencoder.tokens import validate_tokenizer
+
 
 def _matrix(value, name):
     """Convert *value* to a finite, nonempty, two-dimensional numeric array."""
@@ -130,6 +132,8 @@ class LatentDataset:
                 ):
                     raise ValueError("Invalid latent tokenizer dimensions")
                 tokenizer = {"unique_symbols": symbols.astype(str).tolist(), "size_s": int(size_s), "size_v": int(size_v)}
+                endings = {key: int(payload[key]) for key in ("tokenizer_version", "eos_index", "padding_index") if key in payload}
+                validate_tokenizer({**tokenizer, **endings})
             return cls(
                 embeddings, rows, metadata,
                 mu=stats["mu"], log_var=stats["log_var"],

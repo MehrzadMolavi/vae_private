@@ -11,7 +11,9 @@ import torch
 from torch.utils.tensorboard import SummaryWriter
 
 from autoencoder.base import AutoencoderOutput, BaseAutoencoder
-from autoencoder.metrics import compute_elbo, compute_recon_quality
+from autoencoder.metrics import (
+    compute_elbo, compute_recon_quality, compute_sequence_quality, compute_molecule_metrics,
+)
 from autoencoder.schedules import KLDWeightSchedule
 
 
@@ -85,6 +87,8 @@ class AutoencoderTrainingConfig:
     train_quality_batches: int = 5
     kld_warmup_epochs: int = 0
     kld_cycle_epochs: int | None = None
+    eos_index: int | None = None
+    symbols: list[str] | None = None
 
 
 @dataclass
@@ -102,6 +106,8 @@ class AutoencoderTrainingResult:
 
     model: BaseAutoencoder
     history: dict[str, list[float | int]] = field(default_factory=dict)
+    best_epoch: int | None = None
+    best_valid_quality: float | None = None
 
 
 BatchAdapter = Callable[
@@ -191,6 +197,9 @@ class AutoencoderTrainer:
         self.batch_adapter = batch_adapter
         self.loss_fn = loss_fn or self._default_vae_loss
         self.metric_fn = metric_fn
+        self.last_metrics = {}
+        self.last_train_metrics = {}
+        self.last_loss_terms = {}
         self._set_model_sequence_length(config.size_s)
         self.optimizer = optimizer or self._build_optimizer()
 
@@ -213,8 +222,8 @@ class AutoencoderTrainer:
         -----
         Validation is performed every report_every epochs and at the final epoch. Patience
         counts reports rather than epochs, and early stopping requires best quality to exceed
-        early_stopping_min_quality. The final model is returned; best-validation weights are not
-        restored. TensorBoard logging is always created by this trainer.
+        early_stopping_min_quality. Best-validation weights are restored before returning.
+        TensorBoard logging is always created by this trainer.
         """
         writer = SummaryWriter(log_dir=self.config.log_dir)
         history: dict[str, list[float | int]] = {
@@ -226,7 +235,9 @@ class AutoencoderTrainer:
             "valid_quality": [],
         }
 
-        best_valid_quality = 0.0
+        best_valid_quality = float("-inf")
+        best_state = None
+        best_epoch = None
         epochs_without_improvement = 0
 
         try:
@@ -238,6 +249,9 @@ class AutoencoderTrainer:
                 history["kld_alpha"].append(kld_alpha)
                 writer.add_scalar("Loss/train", avg_loss, epoch)
                 writer.add_scalar("KL/alpha", kld_alpha, epoch)
+                for name, value in self.last_train_metrics.items():
+                    history.setdefault(name, []).append(value)
+                    writer.add_scalar(f"Loss/{name}", value, epoch)
 
                 if epoch % self.config.report_every != 0 and epoch != self.config.num_epochs:
                     continue
@@ -254,17 +268,27 @@ class AutoencoderTrainer:
 
                 writer.add_scalar("Recon/train", train_quality, epoch)
                 writer.add_scalar("Recon/valid", valid_quality, epoch)
+                for name, value in self.last_metrics.items():
+                    history.setdefault(f"valid_{name}", []).append(value)
+                    writer.add_scalar(f"Recon/valid_{name}", value, epoch)
 
+                molecule_report = (
+                    f" | molecules {self.last_metrics['molecule_accuracy']:.1f}%"
+                    if "molecule_accuracy" in self.last_metrics else ""
+                )
                 print(
                     f"Epoch {epoch:4d} | "
                     f"loss {avg_loss:.4f} | "
                     f"KL weight {kld_alpha:.4g} | "
                     f"train {train_quality:.1f}% | "
-                    f"val {valid_quality:.1f}%"
+                    f"val tokens {valid_quality:.1f}%{molecule_report}"
                 )
 
                 if valid_quality > best_valid_quality:
                     best_valid_quality = valid_quality
+                    best_epoch = epoch
+                    # Clone tensors so later optimizer steps cannot overwrite the best weights.
+                    best_state = {key: value.detach().cpu().clone() for key, value in self.model.state_dict().items()}
                     epochs_without_improvement = 0
                 else:
                     epochs_without_improvement += 1
@@ -278,10 +302,15 @@ class AutoencoderTrainer:
         finally:
             writer.close()
 
-        print("Training complete.")
-        return AutoencoderTrainingResult(model=self.model, history=history)
+        if best_state is not None:
+            self.model.load_state_dict(best_state)
+        print(f"Training complete. Restored best epoch: {best_epoch}")
+        return AutoencoderTrainingResult(
+            model=self.model, history=history, best_epoch=best_epoch,
+            best_valid_quality=best_valid_quality if best_state is not None else None,
+        )
 
-    def evaluate_quality(self, loader, max_batches: int | None = None) -> float:
+    def evaluate_quality(self, loader, max_batches: int | None = None, *, sample: bool = False) -> float:
         """Return reconstruction quality for a data loader.
 
         Parameters
@@ -299,28 +328,53 @@ class AutoencoderTrainer:
 
         Notes
         -----
-        The default token accuracy is weighted by the number of non-padding tokens in each
-        batch. Custom metric functions retain equal batch weighting.
+        Mean decoding is deterministic; sample=True measures sampled VAE reconstruction.
+        Token scores exclude PAD/EOS. Other reconstruction percentages are in last_metrics.
         """
+        was_training = self.model.training
         self.model.eval()
         total_quality = 0.0
         total_weight = 0
         num_batches = 0
-
-        with torch.no_grad():
-            for batch in loader:
-                batch_x, output = self._run_model_on_batch(batch)
-                weight = (
-                    batch_x.ne(0).any(dim=-1).sum().item()
-                    if self.metric_fn is compute_recon_quality else 1
-                )
-                if weight:
-                    total_quality += self.metric_fn(batch_x, output.logits) * weight
-                    total_weight += weight
-                num_batches += 1
-
-                if max_batches is not None and num_batches >= max_batches:
-                    break
+        metric_totals = {}
+        num_molecules = 0
+        device = next(self.model.parameters()).device
+        devices = [device.index] if device.type == "cuda" else []
+        try:
+            # Evaluation must not consume the random stream used by training.
+            with torch.no_grad(), torch.random.fork_rng(devices=devices):
+                for batch in loader:
+                    if max_batches is not None and num_batches >= max_batches:
+                        break
+                    batch_x, output = self._run_model_on_batch(batch, sample=sample)
+                    token_metric = self.metric_fn is compute_recon_quality
+                    weight = 1
+                    if token_metric:
+                        mask = batch_x.ne(0).any(dim=-1)
+                        if self.config.eos_index is not None:
+                            mask &= batch_x.argmax(dim=-1) != self.config.eos_index
+                        weight = mask.sum().item()
+                    if weight:
+                        quality = (
+                            compute_recon_quality(batch_x, output.logits, self.config.eos_index)
+                            if self.metric_fn is compute_recon_quality
+                            else self.metric_fn(batch_x, output.logits)
+                        )
+                        total_quality += quality * weight
+                        total_weight += weight
+                    metrics = {"sequence_accuracy": compute_sequence_quality(batch_x, output.logits)} if token_metric else {}
+                    if token_metric and self.config.eos_index is not None and self.config.symbols is not None:
+                        targets = batch_x.argmax(dim=-1).masked_fill(~batch_x.ne(0).any(dim=-1), self.config.size_v)
+                        metrics.update(compute_molecule_metrics(
+                            targets.cpu(), output.logits.argmax(dim=-1).cpu(), self.config.symbols,
+                        ))
+                    for name, value in metrics.items():
+                        metric_totals[name] = metric_totals.get(name, 0.0) + value * len(batch_x)
+                    num_molecules += len(batch_x)
+                    num_batches += 1
+        finally:
+            self.model.train(was_training)
+        self.last_metrics = {name: value / max(1, num_molecules) for name, value in metric_totals.items()}
 
         return total_quality / max(1, total_weight)
 
@@ -345,9 +399,11 @@ class AutoencoderTrainer:
         epoch_config = replace(self.config, kld_alpha=self.kld_schedule(epoch))
         epoch_loss = 0.0
         num_batches = 0
+        loss_terms = {}
 
         for batch in train_loader:
             batch_x, output = self._run_model_on_batch(batch)
+            self.last_loss_terms = {}
             loss = self.loss_fn(batch_x, output, epoch_config)
 
             if not torch.isfinite(loss):
@@ -365,13 +421,17 @@ class AutoencoderTrainer:
             self.optimizer.step()
 
             epoch_loss += loss.item()
+            for name, value in self.last_loss_terms.items():
+                loss_terms[name] = loss_terms.get(name, 0.0) + value
             num_batches += 1
 
+        self.last_train_metrics = {name: value / max(1, num_batches) for name, value in loss_terms.items()}
         return epoch_loss / max(1, num_batches)
 
     def _run_model_on_batch(
         self,
         batch: Any,
+        *, sample: bool = True,
     ) -> tuple[torch.Tensor, AutoencoderOutput]:
         """Adapt a batch and perform a complete autoencoder forward pass.
 
@@ -390,7 +450,15 @@ class AutoencoderTrainer:
             model_input, batch_x, target_tokens = self._unpack_prepared_batch(batch)
         else:
             model_input, batch_x, target_tokens = self.batch_adapter(batch, self.config)
-        output = self.model(model_input, target_tokens=target_tokens)
+        if sample:
+            output = self.model(model_input, target_tokens=target_tokens)
+        else:
+            # Use the posterior mean for evaluation; training still samples z.
+            encoded = self.model.encode(model_input)
+            output = AutoencoderOutput(
+                logits=self.model.decode(encoded.embedding, target_tokens=target_tokens),
+                z=encoded.embedding, embedding=encoded.embedding, aux=encoded.aux,
+            )
         return batch_x, output
 
     def _unpack_prepared_batch(
@@ -456,13 +524,21 @@ class AutoencoderTrainer:
         torch.Tensor
             Scalar reconstruction loss plus the weighted Gaussian KL term.
         """
-        return compute_elbo(
+        loss = compute_elbo(
             batch_x,
             output.logits,
             output.embedding,
             output.aux["log_var"],
             kld_alpha=config.kld_alpha,
         )
+        # Separate terms reveal whether KL pressure is overwhelming reconstruction.
+        mu, log_var = output.embedding.detach(), output.aux["log_var"].detach()
+        kld = (-0.5 * (1 + log_var - mu.square() - log_var.exp()).mean()).item()
+        self.last_loss_terms = {
+            "reconstruction_loss": loss.detach().item() - config.kld_alpha * kld,
+            "kl_loss": kld,
+        }
+        return loss
 
     def _build_optimizer(self) -> torch.optim.Optimizer:
         """Construct Adam using the model's parameter-group hook.

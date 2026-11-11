@@ -141,12 +141,12 @@ def test_filtered_molecule_names_stay_aligned(tmp_path):
         ),
         patch(
             "datasets.db_nhc.data.smiles_to_selfies_list",
-            return_value=(["C", "O", "C", "N"], ["[C]", "[O]", "[C]", "[N]"]),
+            return_value=(["C", "O", "N"], ["[C]", "[O]", "[N]"]),
         ),
     ):
         assert main(["nhc", "representations", "--config", config]) == 0
     bundle = load_autoencoder_dataset("data.npz", 42)
-    assert bundle.metadata["names"].tolist() == ["c1", "o", "c2", "n"]
+    assert bundle.metadata["names"].tolist() == ["c1", "o", "n"]
     assert all(
         len(values) for values in (bundle.indices_train, bundle.indices_valid, bundle.indices_test)
     )
@@ -170,7 +170,8 @@ def test_real_nhc_generation(tmp_path):
     ):
         assert main(["nhc", "generate-representations", "--config", config]) == 0
     bundle = load_autoencoder_dataset("real.npz", 42)
-    assert len(bundle.data) == 4 and bundle.size_v > 1
+    # Swapping the two ends produces one equivalent molecule.
+    assert len(bundle.data) == 3 and bundle.size_v > 1
 
 
 def test_postprocess_and_model_listing(tmp_path, capsys):
@@ -306,6 +307,16 @@ def test_validation_accuracy_weights_real_tokens_across_batches(tmp_path):
     with patch.object(trainer, "_run_model_on_batch", side_effect=batches):
         # Four correct tokens in the first batch, one incorrect token in the last.
         assert trainer.evaluate_quality([None, None]) == 80.0
+
+
+def test_custom_metric_can_evaluate_non_sequence_targets(tmp_path):
+    from types import SimpleNamespace
+
+    trainer = make_trainer(tmp_path, epochs=1)
+    trainer.metric_fn = lambda target, logits: 12.5
+    batch = (torch.ones(2, 3), SimpleNamespace(logits=torch.ones(2, 3)))
+    with patch.object(trainer, "_run_model_on_batch", return_value=batch):
+        assert trainer.evaluate_quality([None]) == 12.5
 
 
 @pytest.mark.parametrize(

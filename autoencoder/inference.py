@@ -19,6 +19,7 @@ from pathlib import Path
 import torch
 
 from autoencoder.models import build_autoencoder_model
+from autoencoder.tokens import validate_tokenizer
 from config import resolve_device
 
 
@@ -98,6 +99,14 @@ def load_autoencoder_checkpoint(path: str | Path, device="cpu"):
     record = checkpoint["model"]
     if not all(key in record for key in ("architecture", "config", "state_dict")):
         raise ValueError("Checkpoint is missing architecture, constructor configuration, or weights")
+    if checkpoint.get("tokenizer"):
+        validate_tokenizer(checkpoint["tokenizer"])
+        tokenizer = checkpoint["tokenizer"]
+        if (
+            record["config"].get("size_output") != tokenizer["size_v"]
+            or record["config"].get("size_s") != tokenizer["size_s"]
+        ):
+            raise ValueError("Checkpoint model dimensions do not match its tokenizer")
     # Constructor initialization should not change the caller's random-number stream.
     with torch.random.fork_rng(devices=[]):
         model = build_autoencoder_model(record["architecture"], **record["config"])

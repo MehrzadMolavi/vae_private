@@ -1,6 +1,5 @@
 """Dataset-specific operations used by the existing root CLI."""
 
-from collections import defaultdict, deque
 from dataclasses import dataclass
 from pathlib import Path
 import os
@@ -83,13 +82,15 @@ def generate_nhc_ligand_representations(
     Notes
     -----
     The existing bidentate-only enumeration is used. Failed SELFIES conversions are
-    discarded with their names; duplicate valid SMILES retain distinct corresponding names.
+    discarded with their names. Canonical molecules are deduplicated before splitting.
     All three generated splits are nonempty. XYZ options create category folders only, not
     coordinate files.
     """
     from config import load_data_config
     from .data import generate_nhc_smiles, smiles_to_selfies_list
     from .tokenizer import build_vocabulary, encode_selfies_to_indices, decode_indices
+    from autoencoder.tokens import tokenizer_metadata
+    from rdkit import Chem
 
     cfg = load_data_config(path_config)
     workers = cores if cores is not None else cfg.num_cores
@@ -102,15 +103,24 @@ def generate_nhc_ligand_representations(
         raise ValueError("Representation output must end in .npz")
     xyz = path_xyz_dir if path_xyz_dir is not None else cfg.path_xyz_dir
     smiles, names = generate_nhc_smiles(xyz_dir=xyz if create_xyz_dir else None, cores=workers)
+    if len(smiles) != len(names):
+        raise ValueError("Molecular records have inconsistent lengths")
+    num_generated = len(smiles)
+    unique = {}
+    for smi, name in zip(smiles, names):
+        molecule = Chem.MolFromSmiles(smi)
+        if molecule is not None:
+            # Different SMILES for the same molecule share one key; keep the first name.
+            canonical = Chem.MolToSmiles(molecule)
+            unique.setdefault(canonical, name)
+    smiles = list(unique)
+    print(f"Kept {len(smiles)} unique valid molecules from {num_generated} candidates")
     valid_smiles, selfies = smiles_to_selfies_list(smiles, cores=workers)
-    if len(smiles) != len(names) or len(valid_smiles) != len(selfies):
+    if len(valid_smiles) != len(selfies):
         raise ValueError("Molecular records have inconsistent lengths")
     if len(selfies) < 3:
         raise ValueError("At least three molecules are needed for train, validation, and test")
-    name_lookup = defaultdict(deque)
-    for smi, name in zip(smiles, names):
-        name_lookup[smi].append(name)
-    valid_names = [name_lookup[smi].popleft() for smi in valid_smiles]
+    valid_names = [unique[smi] for smi in valid_smiles]
     symbols, symbol_to_index, index_to_symbol = build_vocabulary(selfies)
     tokens, size_s = encode_selfies_to_indices(selfies, symbol_to_index)
     check = cfg.validate_roundtrip if validate_roundtrip is None else validate_roundtrip
@@ -123,6 +133,7 @@ def generate_nhc_ligand_representations(
     n_train = min(max(1, int(len(order) * cfg.train_ratio)), len(order) - 2)
     n_valid = min(max(1, int(len(order) * cfg.valid_ratio)), len(order) - n_train - 1)
     train, valid, test = np.split(order, [n_train, n_train + n_valid])
+    tokenizer = tokenizer_metadata(symbols, size_s)
     output.parent.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(
         output,
@@ -131,6 +142,9 @@ def generate_nhc_ligand_representations(
         max_seq_len=size_s,
         vocab_size=len(symbols),
         padding_index=len(symbols),
+        eos_index=tokenizer["eos_index"],
+        tokenizer_version=tokenizer["tokenizer_version"],
+        molecule_ids=np.asarray(valid_smiles, dtype=str),
         smiles=np.asarray(valid_smiles, dtype=str),
         selfies=np.asarray(selfies, dtype=str),
         names=np.asarray(valid_names, dtype=str),
@@ -139,7 +153,7 @@ def generate_nhc_ligand_representations(
         test_indices=test,
     )
     return NHCRepresentationResult(
-        cfg.run_name, str(output), len(smiles), len(selfies), size_s, len(symbols)
+        cfg.run_name, str(output), num_generated, len(selfies), size_s, len(symbols)
     )
 
 

@@ -1,6 +1,8 @@
 import numpy as np
 import selfies as sf
 
+from autoencoder.tokens import EOS_TOKEN, decode_tokens
+
 
 def build_vocabulary(selfies_list):
     """Extract unique SELFIES tokens and build symbol <-> index mappings.
@@ -18,7 +20,7 @@ def build_vocabulary(selfies_list):
     unique_symbols = set()
     for selfie in selfies_list:
         unique_symbols.update(sf.split_selfies(selfie))
-    unique_symbols = sorted(unique_symbols)  # deterministic ordering
+    unique_symbols = sorted(unique_symbols) + [EOS_TOKEN]  # EOS is learned; PAD stays separate.
     symbol_to_index = {sym: idx for idx, sym in enumerate(unique_symbols)}
     index_to_symbol = {idx: sym for sym, idx in symbol_to_index.items()}
     return unique_symbols, symbol_to_index, index_to_symbol
@@ -42,7 +44,7 @@ def encode_selfies(selfies_list, symbol_to_index):
     vocab_size = len(symbol_to_index)
     one_hots = []
     for selfie in selfies_list:
-        tokens = list(sf.split_selfies(selfie))
+        tokens = list(sf.split_selfies(selfie)) + [EOS_TOKEN]
         one_hot = np.zeros((vocab_size, len(tokens)), dtype=int)
         for i, token in enumerate(tokens):
             if token in symbol_to_index:
@@ -67,8 +69,7 @@ def decode_one_hot(one_hot_matrix, index_to_symbol):
         SELFIES string obtained by taking the largest feature in each sequence column.
     """
     indices = np.argmax(one_hot_matrix, axis=0)
-    tokens = [index_to_symbol[i] for i in indices]
-    return "".join(tokens)
+    return decode_indices(indices, index_to_symbol)
 
 
 def encode_selfies_to_indices(selfies_list, symbol_to_index):
@@ -93,17 +94,19 @@ def encode_selfies_to_indices(selfies_list, symbol_to_index):
 
     Notes
     -----
-    The int16 storage assumes the vocabulary fits in that integer range. This tokenizer does
-    not implement a separate end-of-sequence token.
+    EOS is included in the vocabulary and loss. PAD equals vocabulary size and is ignored.
     """
     import torch
 
     vocab_size = len(symbol_to_index)
-    max_seq_len = max(sf.len_selfies(s) for s in selfies_list)
+    if not selfies_list or vocab_size > np.iinfo(np.int16).max:
+        raise ValueError("Expected nonempty SELFIES and a vocabulary that fits int16")
+    eos_index = symbol_to_index[EOS_TOKEN]
+    max_seq_len = max(sf.len_selfies(s) for s in selfies_list) + 1
 
     idx = np.full((len(selfies_list), max_seq_len), vocab_size, dtype=np.int16)
     for i, selfie in enumerate(selfies_list):
-        tokens = [symbol_to_index[t] for t in sf.split_selfies(selfie)]
+        tokens = [symbol_to_index[t] for t in sf.split_selfies(selfie)] + [eos_index]
         idx[i, : len(tokens)] = tokens
 
     return torch.from_numpy(idx), max_seq_len
@@ -125,5 +128,4 @@ def decode_indices(index_row, index_to_symbol):
     str
         SELFIES tokens concatenated after skipping padding indices.
     """
-    vocab_size = len(index_to_symbol)
-    return "".join(index_to_symbol[int(i)] for i in index_row if int(i) < vocab_size)
+    return decode_tokens(index_row, index_to_symbol)

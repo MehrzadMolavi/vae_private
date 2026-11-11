@@ -40,6 +40,16 @@ project-level `preprocessing.py` module converts this to one-hot tensors shaped
 for the current MLP encoder. The generic trainer does not import preprocessing;
 pipelines pass the batch adapter explicitly.
 
+New NHC archives deduplicate canonical molecules before splitting and append `<EOS>`
+to each sequence. EOS has a decoder channel and contributes to the loss; PAD stays
+masked. Decoding stops at EOS, and a missing EOS makes a new-format prediction invalid.
+Regenerate representation archives and retrain after this format change.
+
+Validation uses latent means and restores the weights from the best token-accuracy
+epoch. Training history also records sequence/molecule accuracy, valid decode and
+termination rates, and separate reconstruction/KL losses. Use `evaluate_quality(...,
+sample=True)` for sampled evaluation; additional scores are in `trainer.last_metrics`.
+
 For the default preprocessing loader, provide those token indices in a compressed
 `.npz` file under one of these keys:
 
