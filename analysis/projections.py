@@ -122,8 +122,7 @@ class DimensionalityReducer:
         """Run a seeded two-dimensional UMAP projection.
 
         ``n_neighbors`` is capped at ``n_rows - 1``.  ``min_dist`` must be in the
-        closed interval from zero to one.  UMAP is imported lazily, so it is only a
-        runtime dependency when this method is selected.
+        closed interval from zero to one.
 
         Returns
         -------
@@ -154,7 +153,7 @@ class DimensionalityReducer:
         self,
         save_path,
         *,
-        w=2.0,
+        w=3.0,
         axes="variance",
         density=True,
         max_iter=None,
@@ -206,7 +205,8 @@ class DimensionalityReducer:
                        max_iter=max_iter,
                        random_state=seed,
                        device=device,
-                       verbose=verbose).fit_transform(self.dataset.embeddings)
+                       verbose=verbose,
+                       advanced={"edge_batch": 100000, "checkpoint": True}).fit_transform(self.dataset.embeddings)
         return self._save(
             points,
             "flodr",
@@ -217,7 +217,7 @@ class DimensionalityReducer:
                 "w": w,
                 "axes": axes,
                 "density": density,
-                "max_iter": 3600,
+                "max_iter": max_iter,
                 "seed": seed,
             },
         )
