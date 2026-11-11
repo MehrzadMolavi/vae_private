@@ -12,7 +12,7 @@ from torch.utils.tensorboard import SummaryWriter
 
 from autoencoder.base import AutoencoderOutput, BaseAutoencoder
 from autoencoder.metrics import (
-    compute_elbo, compute_recon_quality, compute_sequence_quality, compute_molecule_metrics,
+    compute_elbo, compute_recon_quality, compute_sequence_metrics, compute_molecule_metrics,
 )
 from autoencoder.schedules import KLDWeightSchedule
 
@@ -252,6 +252,11 @@ class AutoencoderTrainer:
                 for name, value in self.last_train_metrics.items():
                     history.setdefault(name, []).append(value)
                     writer.add_scalar(f"Loss/{name}", value, epoch)
+                if "kl_loss" in self.last_train_metrics:
+                    # Raw KL is measured divergence; alpha scales its contribution to the loss.
+                    weighted_kl = kld_alpha * self.last_train_metrics["kl_loss"]
+                    history.setdefault("weighted_kl_loss", []).append(weighted_kl)
+                    writer.add_scalar("KL/weighted", weighted_kl, epoch)
 
                 if epoch % self.config.report_every != 0 and epoch != self.config.num_epochs:
                     continue
@@ -260,6 +265,7 @@ class AutoencoderTrainer:
                     train_loader,
                     max_batches=self.config.train_quality_batches,
                 )
+                train_metrics = dict(self.last_metrics)
                 valid_quality = self.evaluate_quality(val_loader)
 
                 history["report_epoch"].append(epoch)
@@ -268,9 +274,10 @@ class AutoencoderTrainer:
 
                 writer.add_scalar("Recon/train", train_quality, epoch)
                 writer.add_scalar("Recon/valid", valid_quality, epoch)
-                for name, value in self.last_metrics.items():
-                    history.setdefault(f"valid_{name}", []).append(value)
-                    writer.add_scalar(f"Recon/valid_{name}", value, epoch)
+                for split, metrics in (("train", train_metrics), ("valid", self.last_metrics)):
+                    for name, value in metrics.items():
+                        history.setdefault(f"{split}_{name}", []).append(value)
+                        writer.add_scalar(f"Recon/{split}_{name}", value, epoch)
 
                 molecule_report = (
                     f" | molecules {self.last_metrics['molecule_accuracy']:.1f}%"
@@ -329,7 +336,7 @@ class AutoencoderTrainer:
         Notes
         -----
         Mean decoding is deterministic; sample=True measures sampled VAE reconstruction.
-        Token scores exclude PAD/EOS. Other reconstruction percentages are in last_metrics.
+        Token scores exclude PAD/EOS. Reconstruction percentages and counts are in last_metrics.
         """
         was_training = self.model.training
         self.model.eval()
@@ -337,6 +344,7 @@ class AutoencoderTrainer:
         total_weight = 0
         num_batches = 0
         metric_totals = {}
+        count_metrics = {"sequence_correct", "sequence_total", "molecule_correct", "molecule_total"}
         num_molecules = 0
         device = next(self.model.parameters()).device
         devices = [device.index] if device.type == "cuda" else []
@@ -362,19 +370,24 @@ class AutoencoderTrainer:
                         )
                         total_quality += quality * weight
                         total_weight += weight
-                    metrics = {"sequence_accuracy": compute_sequence_quality(batch_x, output.logits)} if token_metric else {}
+                    metrics = compute_sequence_metrics(batch_x, output.logits) if token_metric else {}
                     if token_metric and self.config.eos_index is not None and self.config.symbols is not None:
                         targets = batch_x.argmax(dim=-1).masked_fill(~batch_x.ne(0).any(dim=-1), self.config.size_v)
                         metrics.update(compute_molecule_metrics(
                             targets.cpu(), output.logits.argmax(dim=-1).cpu(), self.config.symbols,
                         ))
                     for name, value in metrics.items():
-                        metric_totals[name] = metric_totals.get(name, 0.0) + value * len(batch_x)
+                        # Add raw counts; weight percentages by the number of evaluated rows.
+                        contribution = value if name in count_metrics else value * len(batch_x)
+                        metric_totals[name] = metric_totals.get(name, 0) + contribution
                     num_molecules += len(batch_x)
                     num_batches += 1
         finally:
             self.model.train(was_training)
-        self.last_metrics = {name: value / max(1, num_molecules) for name, value in metric_totals.items()}
+        self.last_metrics = {
+            name: value if name in count_metrics else value / max(1, num_molecules)
+            for name, value in metric_totals.items()
+        }
 
         return total_quality / max(1, total_weight)
 

@@ -766,15 +766,11 @@ def _smile_to_selfies_worker(chunk: list[str]):
 
     for smi in chunk:
         try:
-            # strict=True raises an error for SMILES that break SELFIES
-            # bonding rules, so those molecules are dropped, not silently changed.
-            # strict=True raises an error for SMILES that break SELFIES
-            # bonding rules, so those molecules are dropped, not silently changed.
+            # Reject invalid bonding instead of changing the input molecule.
             selfies_out.append(sf.encoder(smi, strict=True))
             valid_smiles.append(smi)
-        except Exception:
-            # Printing from worker processes is slow and the output gets mixed up.
-            # Printing from worker processes is slow and the output gets mixed up.
+        except sf.EncoderError:
+            # Expected conversion failures are counted once in the parent process.
             pass
 
     return valid_smiles, selfies_out
@@ -819,8 +815,6 @@ def smiles_to_selfies_list(smiles_list: list[str], cores: int = 24):
         """
         # max(1, ...) avoids a chunk size of 0 when there are fewer items
         # than chunks. Integer division can give a few more than n_chunks chunks.
-        # max(1, ...) avoids a chunk size of 0 when there are fewer items
-        # than chunks. Integer division can give a few more than n_chunks chunks.
         k = max(1, len(lst) // n_chunks)
         return [lst[i : i + k] for i in range(0, len(lst), k)]
 
@@ -837,6 +831,7 @@ def smiles_to_selfies_list(smiles_list: list[str], cores: int = 24):
         valid_smiles.extend(vsmiles)
         selfies_list.extend(selfies)
 
+    print(f"SELFIES conversion: {len(selfies_list)} accepted; {len(smiles_list) - len(selfies_list)} rejected")
     return valid_smiles, selfies_list
 
 

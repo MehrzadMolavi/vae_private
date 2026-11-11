@@ -40,15 +40,41 @@ project-level `preprocessing.py` module converts this to one-hot tensors shaped
 for the current MLP encoder. The generic trainer does not import preprocessing;
 pipelines pass the batch adapter explicitly.
 
-New NHC archives deduplicate canonical molecules before splitting and append `<EOS>`
-to each sequence. EOS has a decoder channel and contributes to the loss; PAD stays
+New NHC archives preserve the original SMILES-to-SELFIES conversion, remove exact
+SELFIES duplicates before splitting, and append `<EOS>` to each sequence. EOS has
+a decoder channel and contributes to the loss; PAD stays
 masked. Decoding stops at EOS, and a missing EOS makes a new-format prediction invalid.
 Regenerate representation archives and retrain after this format change.
+
+Loading checks exact SELFIES overlap by default. Different SELFIES for the same
+molecule remain distinct representations; supply shared `molecule_ids` if chemical
+equivalents must also stay in the same split.
 
 Validation uses latent means and restores the weights from the best token-accuracy
 epoch. Training history also records sequence/molecule accuracy, valid decode and
 termination rates, and separate reconstruction/KL losses. Use `evaluate_quality(...,
 sample=True)` for sampled evaluation; additional scores are in `trainer.last_metrics`.
+
+TensorBoard stores these values, also saved in the checkpoint's `metadata.history`:
+
+| Tag | Meaning | Frequency |
+| --- | --- | --- |
+| `Loss/train` | Total training loss: reconstruction + alpha × KL | Every epoch |
+| `Loss/reconstruction_loss` | Reconstruction cross-entropy, including EOS and excluding PAD | Every epoch |
+| `Loss/kl_loss` | Raw KL divergence, averaged over samples and latent dimensions | Every epoch |
+| `KL/alpha` | Scheduled KL weight | Every epoch |
+| `KL/weighted` | KL contribution after multiplying by alpha | Every epoch |
+| `Recon/train`, `Recon/valid` | Token accuracy (%) | Reporting epochs |
+| `Recon/{split}_sequence_accuracy` | Exact SELFIES reconstruction (%) | Reporting epochs |
+| `Recon/{split}_sequence_correct`, `Recon/{split}_sequence_total` | Exact SELFIES matches and evaluated rows | Reporting epochs |
+| `Recon/{split}_molecule_accuracy` | Same decoded molecule (%) using RDKit | Reporting epochs |
+| `Recon/{split}_molecule_correct`, `Recon/{split}_molecule_total` | Correct molecules and evaluated rows | Reporting epochs |
+| `Recon/{split}_decode_rate`, `Recon/{split}_termination_rate` | Valid molecule and EOS termination rates (%) | Reporting epochs |
+
+Here `{split}` is `train` or `valid`. Training reconstruction checks cover up to five
+batches by default; validation covers the full loader. Molecule metrics require EOS
+and vocabulary symbols, supplied by the standard pipeline. Sequence metrics compare
+the SELFIES representation exactly, including EOS, without requiring RDKit.
 
 For the default preprocessing loader, provide those token indices in a compressed
 `.npz` file under one of these keys:

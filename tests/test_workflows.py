@@ -108,6 +108,8 @@ def test_train_export_and_reload(tmp_path):
     model.load_state_dict(saved["state_dict"])
     assert checkpoint["configs"]["experiment"]["seed"] == 7
     assert checkpoint["metadata"]["history"]["kld_alpha"] == [1.0]
+    assert checkpoint["metadata"]["history"]["train_sequence_total"] == [8]
+    assert checkpoint["metadata"]["history"]["valid_sequence_total"] == [2]
     assert "runtime" not in checkpoint["configs"]["experiment"]
     assert saved["config"]["size_z"] == 2
     with np.load("latent.npz") as latent:
@@ -141,7 +143,7 @@ def test_filtered_molecule_names_stay_aligned(tmp_path):
         ),
         patch(
             "datasets.db_nhc.data.smiles_to_selfies_list",
-            return_value=(["C", "O", "N"], ["[C]", "[O]", "[N]"]),
+            return_value=(["C", "O", "C", "N"], ["[C]", "[O]", "[C]", "[N]"]),
         ),
     ):
         assert main(["nhc", "representations", "--config", config]) == 0
@@ -170,8 +172,8 @@ def test_real_nhc_generation(tmp_path):
     ):
         assert main(["nhc", "generate-representations", "--config", config]) == 0
     bundle = load_autoencoder_dataset("real.npz", 42)
-    # Swapping the two ends produces one equivalent molecule.
-    assert len(bundle.data) == 3 and bundle.size_v > 1
+    # Chemically equivalent variants remain distinct when their SELFIES differ.
+    assert len(bundle.data) == 4 and bundle.size_v > 1
 
 
 def test_postprocess_and_model_listing(tmp_path, capsys):
@@ -400,6 +402,13 @@ def test_kl_warmup_reaches_loss_logs_and_checkpoint(tmp_path, cycle):
     logged = events.Scalars("KL/alpha")
     assert [event.step for event in logged] == list(range(1, 8))
     assert [event.value for event in logged] == pytest.approx(expected)
+    weighted = events.Scalars("KL/weighted")
+    assert [event.step for event in weighted] == list(range(1, 8))
+    assert [event.value for event in weighted] == pytest.approx(history["weighted_kl_loss"])
+    np.testing.assert_allclose(history["weighted_kl_loss"], np.asarray(expected) * history["kl_loss"])
+    np.testing.assert_allclose(
+        history["loss"], np.asarray(history["reconstruction_loss"]) + history["weighted_kl_loss"],
+    )
 
 
 def test_custom_loss_receives_warmup_weight_without_changing_target(tmp_path):

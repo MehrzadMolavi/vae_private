@@ -12,6 +12,7 @@ __all__ = [
     "compute_elbo",
     "compute_recon_quality",
     "compute_sequence_quality",
+    "compute_sequence_metrics",
     "compute_molecule_metrics",
 ]
 
@@ -130,10 +131,20 @@ def compute_recon_quality(
 
 def compute_sequence_quality(batch_x, logits):
     """Percentage matching all target tokens, including the learned EOS."""
+    return compute_sequence_metrics(batch_x, logits)["sequence_accuracy"]
+
+
+def compute_sequence_metrics(batch_x, logits):
+    """Store exact SELFIES counts as well as their percentage."""
     mask = _real_token_mask(batch_x, logits)
     matches = (logits.argmax(dim=-1) == batch_x.argmax(dim=-1)) | ~mask
     exact = matches.all(dim=1) & mask.any(dim=1)
-    return 100.0 * exact.float().mean().item() if len(exact) else 0.0
+    correct, total = int(exact.sum().item()), len(exact)
+    return {
+        "sequence_accuracy": 100.0 * correct / total if total else 0.0,
+        "sequence_correct": correct,
+        "sequence_total": total,
+    }
 
 
 def compute_molecule_metrics(targets, predictions, symbols):
@@ -165,6 +176,8 @@ def compute_molecule_metrics(targets, predictions, symbols):
     scale = 100.0 / len(targets) if len(targets) else 0.0
     return {
         "molecule_accuracy": correct * scale,
+        "molecule_correct": correct,
+        "molecule_total": len(targets),
         "decode_rate": valid * scale,
         "termination_rate": terminated * scale,
     }

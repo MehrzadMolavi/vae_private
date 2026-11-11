@@ -349,11 +349,9 @@ def _validate_sequence_endings(tokens, eos_index, padding_index):
 
 
 def _validate_molecule_splits(metadata, splits):
-    """Disjoint row IDs can still contain the same molecule."""
+    """Check SELFIES overlap; supplied molecule IDs optionally enforce chemical grouping."""
     if not any(key in metadata for key in ("molecule_ids", "smiles", "selfies")):
         return  # Generic numeric datasets do not provide molecular identities.
-    from rdkit import Chem
-
     cache = {}
     seen = set()
     for name, rows in zip(("train", "valid", "test"), splits):
@@ -361,12 +359,12 @@ def _validate_molecule_splits(metadata, splits):
         for row in rows:
             if "molecule_ids" in metadata:
                 identity = str(metadata["molecule_ids"][row])
+            elif "selfies" in metadata:
+                identity = str(metadata["selfies"][row])  # Compare representations directly.
             else:
-                if "smiles" in metadata:
-                    smiles = str(metadata["smiles"][row])
-                else:
-                    import selfies as sf
-                    smiles = sf.decoder(str(metadata["selfies"][row]))
+                from rdkit import Chem
+
+                smiles = str(metadata["smiles"][row])
                 if smiles not in cache:
                     molecule = Chem.MolFromSmiles(smiles)
                     if molecule is None:
@@ -374,7 +372,8 @@ def _validate_molecule_splits(metadata, splits):
                     cache[smiles] = Chem.MolToSmiles(molecule)
                 identity = cache[smiles]
             if identity in seen:
-                raise ValueError(f"Molecule leakage in {name}; regenerate deduplicated splits")
+                label = "SELFIES" if "selfies" in metadata and "molecule_ids" not in metadata else "Molecule"
+                raise ValueError(f"{label} leakage in {name}; regenerate deduplicated splits")
             current.add(identity)
         seen.update(current)
 

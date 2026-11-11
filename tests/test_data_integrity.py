@@ -10,7 +10,8 @@ import yaml
 from torch.utils.data import DataLoader
 
 from autoencoder.metrics import (
-    compute_elbo, compute_recon_quality, compute_sequence_quality, compute_molecule_metrics,
+    compute_elbo, compute_recon_quality, compute_sequence_quality, compute_sequence_metrics,
+    compute_molecule_metrics,
 )
 from autoencoder.models import build_autoencoder_model
 from autoencoder.tokens import EOS_TOKEN, decode_tokens
@@ -57,7 +58,8 @@ def test_extra_generated_tokens_fail_molecule_reconstruction():
     assert compute_recon_quality(targets, logits, eos) == 100
     assert compute_sequence_quality(targets, logits) == 0
     assert compute_molecule_metrics(target, prediction, symbols) == {
-        "molecule_accuracy": 0, "decode_rate": 100, "termination_rate": 100,
+        "molecule_accuracy": 0, "molecule_correct": 0, "molecule_total": 1,
+        "decode_rate": 100, "termination_rate": 100,
     }
     missing_end = torch.tensor([[c, o, c, c]])
     assert compute_molecule_metrics(target, missing_end, symbols)["decode_rate"] == 0
@@ -66,34 +68,52 @@ def test_extra_generated_tokens_fail_molecule_reconstruction():
     assert compute_recon_quality(targets, early_logits, eos) == 50
 
 
-def test_generation_deduplicates_equivalent_smiles_before_split(tmp_path):
+def test_generation_preserves_selfies_order_and_deduplicates_after_conversion(tmp_path, capsys):
     config = tmp_path / "data.yaml"
     config.write_text(yaml.safe_dump({
         "paths": {"path_output": str(tmp_path / "data.npz"), "path_xyz_dir": None},
         "runtime": {"num_cores": 1},
     }), encoding="utf-8")
-    with patch("datasets.db_nhc.data.generate_nhc_smiles", return_value=(
-        ["CCO", "OCC", "N", "O", "bad"], ["first", "alias", "n", "o", "invalid"],
-    )):
+    smiles = ["OCC", "CCO", "N", "O", "OCC", "CO(C)C", "bad"]
+    names = ["first", "alternative", "n", "o", "duplicate", "overvalent", "invalid"]
+    with (
+        patch("datasets.db_nhc.data.generate_nhc_smiles", return_value=(smiles, names)),
+        patch("rdkit.Chem.MolFromSmiles", side_effect=AssertionError("SELFIES preparation must not invoke RDKit")),
+    ):
         result = generate_nhc_ligand_representations(config)
-    dataset = load_autoencoder_dataset(result.path_output, 42)
-    assert result.num_molecules == 5 and result.num_selfies == 3
-    assert dataset.metadata["names"].tolist() == ["first", "n", "o"]
-    assert len(set(dataset.metadata["molecule_ids"])) == 3
+        dataset = load_autoencoder_dataset(result.path_output, 42)
+    assert result.num_molecules == 7 and result.num_selfies == 4
+    assert dataset.metadata["names"].tolist() == names[:4]
+    assert dataset.metadata["smiles"].tolist() == smiles[:4]
+    assert dataset.metadata["selfies"].tolist() == [sf.encoder(smi) for smi in smiles[:4]]
+    output = capsys.readouterr()
+    assert "5 accepted; 2 rejected" in output.out
+    assert "removed 1 duplicates" in output.out
+    assert "Explicit valence" not in output.err
     with np.load(result.path_output) as saved:
         assert saved["tokenizer_version"].item() == 2
         assert saved["eos_index"].item() == dataset.tokenizer["eos_index"]
+        assert "molecule_ids" not in saved
+
+
+def test_conversion_does_not_hide_unexpected_errors():
+    from datasets.db_nhc.data import _smile_to_selfies_worker
+
+    with patch("selfies.encoder", side_effect=RuntimeError("unexpected failure")):
+        with pytest.raises(RuntimeError, match="unexpected failure"):
+            _smile_to_selfies_worker(["C"])
 
 
 @pytest.mark.parametrize("with_ids", [False, True])
 def test_loader_rejects_content_leakage_between_distinct_rows(tmp_path, with_ids):
-    selfies, symbols, _, _, tokens, size_s = encoded(["CO", "OC", "N"])
+    smiles = ["CO", "OC" if with_ids else "CO", "N"]
+    selfies, symbols, _, _, tokens, size_s = encoded(smiles)
     path = tmp_path / "leaking.npz"
     extra = {"molecule_ids": ["CO", "CO", "N"]} if with_ids else {}
     np.savez(path, token_indices=tokens.numpy(), unique_symbols=symbols,
-             vocab_size=len(symbols), max_seq_len=size_s, smiles=["CO", "OC", "N"],
+             vocab_size=len(symbols), max_seq_len=size_s, smiles=smiles,
              selfies=selfies, train_indices=[0], valid_indices=[1], test_indices=[2], **extra)
-    with pytest.raises(ValueError, match="Molecule leakage"):
+    with pytest.raises(ValueError, match="SELFIES leakage|Molecule leakage"):
         load_autoencoder_dataset(path, 42)
 
 
@@ -136,13 +156,68 @@ def test_mean_evaluation_repeats_and_preserves_training_rng(tmp_path):
     assert trainer.model.training and torch.equal(state, torch.get_rng_state())
     assert trainer.evaluate_quality(loader) == first
     assert trainer.last_metrics == metrics
-    assert set(metrics) == {"sequence_accuracy", "molecule_accuracy", "decode_rate", "termination_rate"}
+    assert set(metrics) == {
+        "sequence_accuracy", "sequence_correct", "sequence_total", "molecule_accuracy",
+        "molecule_correct", "molecule_total", "decode_rate", "termination_rate",
+    }
     with patch.object(trainer.model, "decode", wraps=trainer.model.decode) as decode:
         trainer.evaluate_quality(loader, sample=True)
         sampled = decode.call_args_list[0].args[0].clone()
         trainer.evaluate_quality(loader)
         mean = decode.call_args_list[2].args[0]
     assert not torch.equal(mean, sampled)
+
+
+def test_reconstruction_counts_add_across_unequal_batches(tmp_path):
+    from types import SimpleNamespace
+
+    _, symbols, mapping, _, tokens, size_s = encoded(["C", "CO", "N"])
+    trainer = trainer_for(tmp_path, symbols, size_s)
+    prediction = tokens.long().clone()
+    prediction[prediction == len(symbols)] = mapping["[C]"]
+    prediction[1, 1] = mapping["[C]"]  # Only the middle molecule is reconstructed incorrectly.
+    targets = to_one_hot(tokens, len(symbols), "cpu")
+    logits = torch.nn.functional.one_hot(prediction, len(symbols)).float() * 10
+    batches = [(targets[:2], SimpleNamespace(logits=logits[:2])),
+               (targets[2:], SimpleNamespace(logits=logits[2:]))]
+    with patch.object(trainer, "_run_model_on_batch", side_effect=batches):
+        assert trainer.evaluate_quality([None, None]) == pytest.approx(75)
+    for kind in ("sequence", "molecule"):
+        assert trainer.last_metrics[f"{kind}_correct"] == 2
+        assert trainer.last_metrics[f"{kind}_total"] == 3
+        assert trainer.last_metrics[f"{kind}_accuracy"] == pytest.approx(200 / 3)
+
+
+def test_chemical_match_is_distinct_from_exact_selfies_match():
+    _, symbols, _, _, tokens, _ = encoded(["CO", "OC"])
+    target, prediction = tokens[:1].long(), tokens[1:].long()
+    targets = to_one_hot(target, len(symbols), "cpu")
+    logits = torch.nn.functional.one_hot(prediction, len(symbols)).float()
+    assert compute_sequence_metrics(targets, logits)["sequence_correct"] == 0
+    assert compute_molecule_metrics(target, prediction, symbols)["molecule_correct"] == 1
+
+
+def test_tensorboard_records_train_and_valid_counts(tmp_path):
+    from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
+
+    _, symbols, _, _, tokens, size_s = encoded(["C", "CO", "N"])
+    trainer = trainer_for(tmp_path, symbols, size_s, epochs=2)
+    loader = DataLoader(tokens, batch_size=2)
+    result = trainer.fit(loader, loader)
+    events = EventAccumulator(trainer.config.log_dir).Reload()
+    for split in ("train", "valid"):
+        for kind in ("sequence", "molecule"):
+            correct = result.history[f"{split}_{kind}_correct"]
+            total = result.history[f"{split}_{kind}_total"]
+            accuracy = result.history[f"{split}_{kind}_accuracy"]
+            assert total == [3, 3]
+            assert all(isinstance(value, int) for value in correct + total)
+            assert accuracy == pytest.approx([100 * c / n for c, n in zip(correct, total)])
+            for metric in ("correct", "total", "accuracy"):
+                name = f"{split}_{kind}_{metric}"
+                logged = events.Scalars(f"Recon/{name}")
+                assert [event.step for event in logged] == [1, 2]
+                assert [event.value for event in logged] == pytest.approx(result.history[name])
 
 
 @pytest.mark.parametrize("qualities, best_epoch", [([0, 0, 0], 1), ([10, 80, 20], 2)])
