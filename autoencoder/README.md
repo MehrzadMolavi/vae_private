@@ -40,15 +40,17 @@ project-level `preprocessing.py` module converts this to one-hot tensors shaped
 for the current MLP encoder. The generic trainer does not import preprocessing;
 pipelines pass the batch adapter explicitly.
 
-New NHC archives preserve the original SMILES-to-SELFIES conversion, remove exact
-SELFIES duplicates before splitting, and append `<EOS>` to each sequence. EOS has
+New NHC archives convert the original SMILES to SELFIES, then filter duplicates by
+canonical molecule identity before splitting. Each molecule keeps its first original
+SELFIES representation. Canonical IDs are saved as `molecule_ids`; they do not change
+SELFIES token ordering. Each sequence ends with `<EOS>`. EOS has
 a decoder channel and contributes to the loss; PAD stays
 masked. Decoding stops at EOS, and a missing EOS makes a new-format prediction invalid.
 Regenerate representation archives and retrain after this format change.
 
-Loading checks exact SELFIES overlap by default. Different SELFIES for the same
-molecule remain distinct representations; supply shared `molecule_ids` if chemical
-equivalents must also stay in the same split.
+Loading rejects chemical equivalents across splits, using saved `molecule_ids` or
+deriving canonical identities from SMILES/SELFIES in older archives. Regenerate older
+representation files to remove chemical duplicates and create clean splits.
 
 Validation uses latent means and restores the weights from the best token-accuracy
 epoch. Training history also records sequence/molecule accuracy, valid decode and

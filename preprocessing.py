@@ -349,7 +349,7 @@ def _validate_sequence_endings(tokens, eos_index, padding_index):
 
 
 def _validate_molecule_splits(metadata, splits):
-    """Check SELFIES overlap; supplied molecule IDs optionally enforce chemical grouping."""
+    """Reject the same chemical molecule in different splits, even with different SELFIES."""
     if not any(key in metadata for key in ("molecule_ids", "smiles", "selfies")):
         return  # Generic numeric datasets do not provide molecular identities.
     cache = {}
@@ -359,21 +359,23 @@ def _validate_molecule_splits(metadata, splits):
         for row in rows:
             if "molecule_ids" in metadata:
                 identity = str(metadata["molecule_ids"][row])
-            elif "selfies" in metadata:
-                identity = str(metadata["selfies"][row])  # Compare representations directly.
             else:
-                from rdkit import Chem
+                from rdkit import Chem, rdBase
 
-                smiles = str(metadata["smiles"][row])
+                if "smiles" in metadata:
+                    smiles = str(metadata["smiles"][row])
+                else:
+                    import selfies as sf
+                    smiles = sf.decoder(str(metadata["selfies"][row]))
                 if smiles not in cache:
-                    molecule = Chem.MolFromSmiles(smiles)
+                    with rdBase.BlockLogs():
+                        molecule = Chem.MolFromSmiles(smiles)
                     if molecule is None:
                         raise ValueError(f"Invalid molecular metadata at row {row}")
                     cache[smiles] = Chem.MolToSmiles(molecule)
                 identity = cache[smiles]
             if identity in seen:
-                label = "SELFIES" if "selfies" in metadata and "molecule_ids" not in metadata else "Molecule"
-                raise ValueError(f"{label} leakage in {name}; regenerate deduplicated splits")
+                raise ValueError(f"Molecule leakage in {name}; regenerate deduplicated splits")
             current.add(identity)
         seen.update(current)
 

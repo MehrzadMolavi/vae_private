@@ -82,8 +82,8 @@ def generate_nhc_ligand_representations(
     Notes
     -----
     The existing bidentate-only enumeration is used. Failed SELFIES conversions are
-    discarded with their names. Exact SELFIES duplicates are removed before splitting;
-    original SMILES and SELFIES token ordering are preserved.
+    discarded with their names. Canonical molecule identities remove duplicates before
+    splitting; the first original SMILES and SELFIES are preserved for each molecule.
     All three generated splits are nonempty. XYZ options create category folders only, not
     coordinate files.
     """
@@ -91,6 +91,7 @@ def generate_nhc_ligand_representations(
     from .data import generate_nhc_smiles, smiles_to_selfies_list
     from .tokenizer import build_vocabulary, encode_selfies_to_indices, decode_indices
     from autoencoder.tokens import tokenizer_metadata
+    from rdkit import Chem, rdBase
 
     cfg = load_data_config(path_config)
     workers = cores if cores is not None else cfg.num_cores
@@ -114,15 +115,25 @@ def generate_nhc_ligand_representations(
         raise ValueError("Molecular records have inconsistent lengths")
     num_converted = len(selfies)
     unique = {}
-    for smi, selfie in zip(valid_smiles, selfies):
-        # Deduplicate the actual training strings, without reordering their tokens.
-        unique.setdefault(selfie, (smi, name_lookup[smi]))
-    selfies = list(unique)
+    invalid = 0
+    with rdBase.BlockLogs():  # Conversion already rejected invalid bonding; report any remaining failures once.
+        for smi, selfie in zip(valid_smiles, selfies):
+            molecule = Chem.MolFromSmiles(smi)
+            if molecule is None:
+                invalid += 1
+                continue
+            # Canonical SMILES is only a comparison key; keep the original SELFIES tokens.
+            identity = Chem.MolToSmiles(molecule)
+            unique.setdefault(identity, (smi, selfie, name_lookup[smi]))
     valid_smiles = [record[0] for record in unique.values()]
-    valid_names = [record[1] for record in unique.values()]
-    print(f"Kept {len(selfies)} unique SELFIES; removed {num_converted - len(selfies)} duplicates")
+    selfies = [record[1] for record in unique.values()]
+    valid_names = [record[2] for record in unique.values()]
+    print(
+        f"Kept {len(selfies)} unique molecules; "
+        f"removed {num_converted - invalid - len(selfies)} duplicates; rejected {invalid} RDKit-invalid candidates"
+    )
     if len(selfies) < 3:
-        raise ValueError("At least three unique SELFIES are needed for train, validation, and test")
+        raise ValueError("At least three unique molecules are needed for train, validation, and test")
     symbols, symbol_to_index, index_to_symbol = build_vocabulary(selfies)
     tokens, size_s = encode_selfies_to_indices(selfies, symbol_to_index)
     check = cfg.validate_roundtrip if validate_roundtrip is None else validate_roundtrip
@@ -146,6 +157,7 @@ def generate_nhc_ligand_representations(
         padding_index=len(symbols),
         eos_index=tokenizer["eos_index"],
         tokenizer_version=tokenizer["tokenizer_version"],
+        molecule_ids=np.asarray(list(unique), dtype=str),
         smiles=np.asarray(valid_smiles, dtype=str),
         selfies=np.asarray(selfies, dtype=str),
         names=np.asarray(valid_names, dtype=str),

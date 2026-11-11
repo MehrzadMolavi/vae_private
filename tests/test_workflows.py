@@ -172,8 +172,8 @@ def test_real_nhc_generation(tmp_path):
     ):
         assert main(["nhc", "generate-representations", "--config", config]) == 0
     bundle = load_autoencoder_dataset("real.npz", 42)
-    # Chemically equivalent variants remain distinct when their SELFIES differ.
-    assert len(bundle.data) == 4 and bundle.size_v > 1
+    # Swapping the two ends produces one chemical duplicate, despite different SELFIES.
+    assert len(bundle.data) == 3 and bundle.size_v > 1
 
 
 def test_postprocess_and_model_listing(tmp_path, capsys):

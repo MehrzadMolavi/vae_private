@@ -69,6 +69,8 @@ def test_extra_generated_tokens_fail_molecule_reconstruction():
 
 
 def test_generation_preserves_selfies_order_and_deduplicates_after_conversion(tmp_path, capsys):
+    from rdkit import Chem
+
     config = tmp_path / "data.yaml"
     config.write_text(yaml.safe_dump({
         "paths": {"path_output": str(tmp_path / "data.npz"), "path_xyz_dir": None},
@@ -78,22 +80,24 @@ def test_generation_preserves_selfies_order_and_deduplicates_after_conversion(tm
     names = ["first", "alternative", "n", "o", "duplicate", "overvalent", "invalid"]
     with (
         patch("datasets.db_nhc.data.generate_nhc_smiles", return_value=(smiles, names)),
-        patch("rdkit.Chem.MolFromSmiles", side_effect=AssertionError("SELFIES preparation must not invoke RDKit")),
+        patch("rdkit.Chem.MolFromSmiles", wraps=Chem.MolFromSmiles) as parse,
     ):
         result = generate_nhc_ligand_representations(config)
         dataset = load_autoencoder_dataset(result.path_output, 42)
-    assert result.num_molecules == 7 and result.num_selfies == 4
-    assert dataset.metadata["names"].tolist() == names[:4]
-    assert dataset.metadata["smiles"].tolist() == smiles[:4]
-    assert dataset.metadata["selfies"].tolist() == [sf.encoder(smi) for smi in smiles[:4]]
+    assert result.num_molecules == 7 and result.num_selfies == 3
+    assert dataset.metadata["names"].tolist() == ["first", "n", "o"]
+    assert dataset.metadata["smiles"].tolist() == ["OCC", "N", "O"]
+    assert dataset.metadata["selfies"].tolist() == [sf.encoder(smi) for smi in ("OCC", "N", "O")]
+    assert dataset.metadata["molecule_ids"].tolist() == ["CCO", "N", "O"]
+    assert [call.args[0] for call in parse.call_args_list] == smiles[:5]
     output = capsys.readouterr()
     assert "5 accepted; 2 rejected" in output.out
-    assert "removed 1 duplicates" in output.out
+    assert "removed 2 duplicates" in output.out
     assert "Explicit valence" not in output.err
     with np.load(result.path_output) as saved:
         assert saved["tokenizer_version"].item() == 2
         assert saved["eos_index"].item() == dataset.tokenizer["eos_index"]
-        assert "molecule_ids" not in saved
+        assert len(set(saved["molecule_ids"].tolist())) == 3
 
 
 def test_conversion_does_not_hide_unexpected_errors():
@@ -105,15 +109,18 @@ def test_conversion_does_not_hide_unexpected_errors():
 
 
 @pytest.mark.parametrize("with_ids", [False, True])
-def test_loader_rejects_content_leakage_between_distinct_rows(tmp_path, with_ids):
-    smiles = ["CO", "OC" if with_ids else "CO", "N"]
+@pytest.mark.parametrize("include_smiles", [False, True])
+def test_loader_rejects_content_leakage_between_distinct_rows(tmp_path, with_ids, include_smiles):
+    smiles = ["CO", "OC", "N"]
     selfies, symbols, _, _, tokens, size_s = encoded(smiles)
     path = tmp_path / "leaking.npz"
     extra = {"molecule_ids": ["CO", "CO", "N"]} if with_ids else {}
+    if include_smiles:
+        extra["smiles"] = smiles
     np.savez(path, token_indices=tokens.numpy(), unique_symbols=symbols,
-             vocab_size=len(symbols), max_seq_len=size_s, smiles=smiles,
+             vocab_size=len(symbols), max_seq_len=size_s,
              selfies=selfies, train_indices=[0], valid_indices=[1], test_indices=[2], **extra)
-    with pytest.raises(ValueError, match="SELFIES leakage|Molecule leakage"):
+    with pytest.raises(ValueError, match="Molecule leakage"):
         load_autoencoder_dataset(path, 42)
 
 
