@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 import yaml
-
+import os
 
 def build_parser():
     """Build the single project command-line parser.
@@ -40,6 +40,7 @@ def build_parser():
     train.add_argument("-d", "--data", help="Override the representation NPZ path")
     train.add_argument("-lo", "--latent-output", help="Override the latent NPZ path")
     train.add_argument("--no-latent-export", action="store_true")
+    train.add_argument("-j", "--job", help="Make slurm files for a single job.", action="store_true")
     train.set_defaults(handler=_train)
 
     postprocess = workflows.add_parser("postprocess", help="Save PCA and t-SNE plots")
@@ -150,6 +151,23 @@ def _train(args):
     from preprocessing import get_batch_adapter, load_autoencoder_dataset
 
     settings = load_config(args.config)
+    ## make the slurm files instead of running the training is requested
+    if args.job:
+        data_dict = {
+            "train_config": args.config,
+            "latent_out": args.latent_output,
+        }
+        path = os.path.dirname(os.path.abspath(__file__))
+        with open(f"{path}/templates/default_slurm.sh", "r") as f:
+            content = f.readlines()
+        template = "".join(content)
+        name = settings.run_name
+        data_dict["name"] = name
+        print(f'WRITE SLURM FILE: {name}.sh')
+        with open(f"{name}_train.sh", "w") as slurm_out:
+            slurm_out.write(template.format(**data_dict))
+        return
+    ## run the training
     data = settings.data
     path_data = args.data if args.data is not None else data.path
     dataset = load_autoencoder_dataset(
