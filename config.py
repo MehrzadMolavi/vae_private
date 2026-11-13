@@ -201,7 +201,7 @@ class ExperimentSettings:
         str
             TensorBoard directory derived from this configuration's run label.
         """
-        return f"./runs/{self.run_name}"
+        return f"./tensorboard/{self.run_name}"
 
     def tensorboard_log_dir_for(self, latent_dim):
         """Return the TensorBoard directory for another latent dimension.
@@ -216,7 +216,7 @@ class ExperimentSettings:
         str
             TensorBoard directory derived from the specified latent dimension.
         """
-        return f"./runs/{self.run_name_for(latent_dim)}"
+        return f"./tensorboard/{self.run_name_for(latent_dim)}"
 
 
 @dataclass(frozen=True)
