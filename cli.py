@@ -14,24 +14,12 @@ def build_parser():
     argparse.ArgumentParser
         Parser with the model-listing and NHC workflow commands.
     """
-    parser = argparse.ArgumentParser(description="C2MCI workflows")
+    parser = argparse.ArgumentParser(description="C2MCI workflows", formatter_class=argparse.RawTextHelpFormatter)
+    ## the main command
     commands = parser.add_subparsers(dest="command", required=True)
-    models = commands.add_parser("list-autoencoder-models", help="List registered architectures")
-    models.set_defaults(handler=_list_models)
-    nhc = commands.add_parser("nhc", help="NHC data, training, and plots")
-    workflows = nhc.add_subparsers(dest="workflow", required=True)
-
-    generate = workflows.add_parser(
-        "generate-representations",
-        aliases=["representations"],
-        help="Generate a token-index NPZ dataset",
-    )
-    generate.add_argument("-c", "--config", required=True)
-    generate.add_argument("-o", "--output", help="Override the destination NPZ file")
-    xyz = generate.add_mutually_exclusive_group()
-    xyz.add_argument("--xyz-dir", help="Create the original XYZ category folders")
-    xyz.add_argument("--no-xyz-dir", action="store_true")
-    generate.add_argument("-np", "--nprocs", type=int)
+    ## the first sub_command, data generation
+    generate = commands.add_parser("data", help="Generate a token-index NPZ dataset")
+    generate.add_argument("config", help="Path to the data generation configuration file")
     generate.add_argument("--skip-roundtrip-check", action="store_true")
     generate.set_defaults(handler=_generate)
 
