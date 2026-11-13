@@ -30,14 +30,7 @@ def build_parser():
     train.add_argument("-j", "--job", help="Make slurm files for a single job.", action="store_true")
     train.add_argument("-l", "--list-models", help="List the registered autoencoder architectures", action="store_true")
     train.set_defaults(handler=_train)
-
-    postprocess = workflows.add_parser("postprocess", help="Save PCA and t-SNE plots")
-    postprocess.add_argument("-lo", "--latent-output", required=True)
-    postprocess.add_argument("-n", "--run-name", required=True)
-    postprocess.add_argument("-ld", "--latent-dim", type=int)
-    postprocess.add_argument("-a", "--kld-alpha", type=float)
-    postprocess.set_defaults(handler=_postprocess)
-
+    ## the third sub_command, analysis
     analysis = commands.add_parser("analysis", help="Analyze saved latent spaces without retraining")
     analyses = analysis.add_subparsers(dest="analysis", required=True)
     common = argparse.ArgumentParser(add_help=False)
@@ -55,7 +48,6 @@ def build_parser():
             command.add_argument("--n-neighbors", type=int, default=15)
             command.add_argument("--min-dist", type=float, default=0.1)
         command.set_defaults(handler=_analysis_projection, analysis_method=method)
-
     decay = analyses.add_parser("decay", parents=[common], help="Similarity along decoded latent interpolations")
     decay.add_argument("-m", "--model", required=True, help="Matching composed-model checkpoint")
     decay.add_argument("-s", "--similarity", choices=["selfies-jaccard", "morgan"], default="selfies-jaccard")
@@ -66,7 +58,6 @@ def build_parser():
     decay.add_argument("-fpr", "--fp-radius", type=int, default=2)
     decay.add_argument("-fpb", "--fp-bits", type=int, default=2048)
     decay.set_defaults(handler=_analysis_decay)
-
     export = analyses.add_parser("export", help="Export richer latents from an existing checkpoint")
     export.add_argument("-m", "--model", required=True)
     export.add_argument("-d", "--data", required=True, help="Token-index representation NPZ archive")
@@ -74,6 +65,7 @@ def build_parser():
     export.add_argument("-bs", "--batch-size", type=int, default=4096)
     export.add_argument("-dv", "--device", default="cpu")
     export.set_defaults(handler=_analysis_export)
+
     return parser
 
 
@@ -208,31 +200,6 @@ def _generate(args):
     )
     print(f"Representations: {result.path_output}")
     print(f"Generated: {result.num_molecules} | SELFIES: {result.num_selfies}")
-
-
-def _postprocess(args):
-    """Generate projection plots from parsed command-line options.
-
-    Parameters
-    ----------
-    args : argparse.Namespace
-        Parsed argparse namespace containing the options for this workflow.
-
-    Returns
-    -------
-    None
-        Projection figures are saved and their paths printed.
-    """
-    from datasets.db_nhc.pipeline import postprocess_nhc_latent_outputs
-
-    paths = postprocess_nhc_latent_outputs(
-        args.latent_output,
-        args.run_name,
-        args.latent_dim,
-        args.kld_alpha,
-    )
-    for path in paths:
-        print(f"Plot: {path}")
 
 
 def _analysis_projection(args):
