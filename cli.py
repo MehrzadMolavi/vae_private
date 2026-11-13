@@ -90,8 +90,6 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         args.handler(args)
-    except (OSError, ValueError, KeyError, yaml.YAMLError) as exc:
-        parser.exit(2, f"C2MCI error: {exc}\n")
     except ModuleNotFoundError as exc:
         parser.exit(2, f"Missing dependency {exc.name!r}; see README.md for installation extras.\n")
     return 0
