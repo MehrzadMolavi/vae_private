@@ -194,10 +194,6 @@ def _generate(args):
 
     result = generate_nhc_ligand_representations(
         args.config,
-        path_output=args.output,
-        path_xyz_dir=args.xyz_dir,
-        create_xyz_dir=not args.no_xyz_dir,
-        cores=args.nprocs,
         validate_roundtrip=False if args.skip_roundtrip_check else None,
     )
     print(f"Representations: {result.path_output}")

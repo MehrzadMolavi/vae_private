@@ -37,10 +37,6 @@ class NHCRepresentationResult:
 
 def generate_nhc_ligand_representations(
     path_config,
-    path_output=None,
-    path_xyz_dir=None,
-    create_xyz_dir=True,
-    cores=None,
     validate_roundtrip=None,
 ):
     """Generate, tokenize, split, and save the NHC ligand dataset.
@@ -94,16 +90,16 @@ def generate_nhc_ligand_representations(
     from rdkit import Chem, rdBase
 
     cfg = load_data_config(path_config)
-    workers = cores if cores is not None else cfg.num_cores
+    workers = cfg.num_cores
     if workers is None:
         workers = int(os.environ.get("SLURM_CPUS_PER_TASK", 4))
     if isinstance(workers, bool) or not isinstance(workers, int) or workers < 1:
         raise ValueError("cores must be a positive integer")
-    output = Path(path_output or cfg.path_output).expanduser()
+    output = Path(cfg.path_output).expanduser()
     if output.suffix != ".npz":
         raise ValueError("Representation output must end in .npz")
-    xyz = path_xyz_dir if path_xyz_dir is not None else cfg.path_xyz_dir
-    smiles, names = generate_nhc_smiles(xyz_dir=xyz if create_xyz_dir else None, cores=workers)
+    xyz = cfg.path_xyz_dir
+    smiles, names = generate_nhc_smiles(xyz_dir=xyz, cores=workers)
     if len(smiles) != len(names):
         raise ValueError("Molecular records have inconsistent lengths")
     num_generated = len(smiles)
