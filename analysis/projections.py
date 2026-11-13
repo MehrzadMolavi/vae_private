@@ -150,18 +150,9 @@ class DimensionalityReducer:
         })
 
     def run_flodr(
-        self,
-        save_path,
-        *,
-        w=3.0,
-        axes="variance",
-        density=True,
-        max_iter=None,
-        seed=42,
-        device=None,
-        verbose=True,
-        color_by="split",
-        title=None,
+        self, save_path, *, w=2.0,
+        axes="variance", density=True, max_iter=None, seed=42,
+        device=None, verbose=True, color_by="none", title=None,
     ):
         """Run a seeded two-dimensional FloDR projection.
 
@@ -198,29 +189,14 @@ class DimensionalityReducer:
         if len(self.dataset.embeddings) < 3:
             raise ValueError("FloDR requires at least three latent rows")
 
-        points = FloDR(n_components=2,
-                       w=w,
-                       axes=axes,
-                       density=density,
-                       max_iter=max_iter,
-                       random_state=seed,
-                       device=device,
-                       verbose=verbose,
-                       advanced={"edge_batch": 100000, "checkpoint": True}).fit_transform(self.dataset.embeddings)
+        points = FloDR(n_components=2, w=50.0, axes='variance', density=True,
+                       max_iter=max_iter, random_state=seed, device=device, verbose=verbose,
+                       advanced={"checkpoint": True}).fit_transform(self.dataset.embeddings)
+        #"edge_batch": 100000,
         return self._save(
-            points,
-            "flodr",
-            save_path,
-            color_by,
-            title,
-            {
-                "w": w,
-                "axes": axes,
-                "density": density,
-                "max_iter": max_iter,
-                "seed": seed,
-            },
-        )
+            points, "flodr", save_path, color_by, title, {
+            "w": w, "axes": axes, "density": density, "max_iter": max_iter, "seed": seed,
+        })
 
     def _save(self, points, method, path, color_by, title, parameters):
         """Validate coordinates and save the figure plus provenance NPZ."""
