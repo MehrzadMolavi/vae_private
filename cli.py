@@ -149,6 +149,8 @@ def _train(args):
     from autoencoder.pipeline import train_autoencoder
     from config import load_config
     from preprocessing import get_batch_adapter, load_autoencoder_dataset
+    if args.list_models:
+        return _list_models(args)
 
     settings = load_config(args.config)
     ## make the slurm files instead of running the training is requested
