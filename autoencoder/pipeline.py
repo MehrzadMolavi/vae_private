@@ -149,7 +149,7 @@ def train_autoencoder(
         Training summary, trained model, history, and artifact paths.
     """
     path_latent_resolved = str(
-        path_latent_output if path_latent_output is not None else path_default_latent_output(settings.run_name)
+        path_latent_output if path_latent_output != 'def' else path_default_latent_output(settings.run_name)
     ) if save_latents else None
     if path_latent_resolved is not None:
         latent_path = Path(path_latent_resolved).expanduser()

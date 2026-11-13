@@ -22,13 +22,13 @@ def build_parser():
     generate.add_argument("config", help="Path to the data generation configuration file")
     generate.add_argument("--skip-roundtrip-check", action="store_true")
     generate.set_defaults(handler=_generate)
-
-    train = workflows.add_parser("train", help="Train from a saved representation file")
-    train.add_argument("-c", "--config", required=True)
-    train.add_argument("-d", "--data", help="Override the representation NPZ path")
-    train.add_argument("-lo", "--latent-output", help="Override the latent NPZ path")
-    train.add_argument("--no-latent-export", action="store_true")
+    ## the second sub_command, training
+    train = commands.add_parser("train", help="Train from a saved representation file", formatter_class=argparse.RawTextHelpFormatter)
+    train.add_argument("config", help="Path to the training configuration file")
+    train.add_argument("latent_output", help="Full path to save the latent NPZ file.\n"
+                                        "Set to 'None' to skip latent export or 'def' to use the default path.")
     train.add_argument("-j", "--job", help="Make slurm files for a single job.", action="store_true")
+    train.add_argument("-l", "--list-models", help="List the registered autoencoder architectures", action="store_true")
     train.set_defaults(handler=_train)
 
     postprocess = workflows.add_parser("postprocess", help="Save PCA and t-SNE plots")
@@ -159,7 +159,7 @@ def _train(args):
         return
     ## run the training
     data = settings.data
-    path_data = args.data if args.data is not None else data.path
+    path_data = data.path
     dataset = load_autoencoder_dataset(
         path_data,
         seed=settings.seed,
@@ -169,12 +169,13 @@ def _train(args):
         train_ratio=data.train_ratio,
         valid_ratio=data.valid_ratio,
     )
+    save_latents = True if args.latent_output is not None else False
     result = train_autoencoder(
         settings,
         dataset,
         batch_adapter=get_batch_adapter(data.batch_adapter),
         path_latent_output=args.latent_output,
-        save_latents=not args.no_latent_export,
+        save_latents=save_latents,
         path_source_data=path_data,
     )
     print(f"Checkpoint: {result.path_model_save}")
