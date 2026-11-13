@@ -354,7 +354,21 @@ class AutoencoderTrainer:
                 for batch in loader:
                     if max_batches is not None and num_batches >= max_batches:
                         break
-                    batch_x, output = self._run_model_on_batch(batch, sample=sample)
+                    model_input, batch_x, target_tokens = (
+                    self._unpack_prepared_batch(batch)
+                    if self.batch_adapter is None
+                    else
+                    self.batch_adapter(batch, self.config)
+                    )
+                    if sample:
+                        output = self.model(model_input, target_tokens=target_tokens)
+                    else:
+                        # Use the posterior mean for evaluation; training still samples z.
+                        encoded = self.model.encode(model_input)
+                        output = AutoencoderOutput(
+                            logits=self.model.decode(encoded.embedding, target_tokens=target_tokens),
+                            z=encoded.embedding, embedding=encoded.embedding, aux=encoded.aux,
+                        )
                     token_metric = self.metric_fn is compute_recon_quality
                     weight = 1
                     if token_metric:
@@ -415,7 +429,19 @@ class AutoencoderTrainer:
         loss_terms = {}
 
         for batch in train_loader:
-            batch_x, output = self._run_model_on_batch(batch)
+            model_input, batch_x, target_tokens = (
+            self._unpack_prepared_batch(batch)
+            if self.batch_adapter is None
+            else
+            self.batch_adapter(batch, self.config)
+            )
+            # Use the posterior mean for evaluation; training still samples z.
+            encoded = self.model.encode(model_input)
+            output = AutoencoderOutput(
+                logits=self.model.decode(encoded.embedding, target_tokens=target_tokens),
+                z=encoded.embedding, embedding=encoded.embedding, aux=encoded.aux,
+            )
+            #batch_x, output = self._run_model_on_batch(batch)
             self.last_loss_terms = {}
             loss = self.loss_fn(batch_x, output, epoch_config)
 
@@ -440,39 +466,6 @@ class AutoencoderTrainer:
 
         self.last_train_metrics = {name: value / max(1, num_batches) for name, value in loss_terms.items()}
         return epoch_loss / max(1, num_batches)
-
-    def _run_model_on_batch(
-        self,
-        batch: Any,
-        *, sample: bool = True,
-    ) -> tuple[torch.Tensor, AutoencoderOutput]:
-        """Adapt a batch and perform a complete autoencoder forward pass.
-
-        Parameters
-        ----------
-        batch : Any
-            Raw loader batch, or a prepared (model_input, target, target_tokens) triple when no
-            adapter is provided.
-
-        Returns
-        -------
-        tuple[torch.Tensor, AutoencoderOutput]
-            Reconstruction targets and the corresponding model forward result.
-        """
-        if self.batch_adapter is None:
-            model_input, batch_x, target_tokens = self._unpack_prepared_batch(batch)
-        else:
-            model_input, batch_x, target_tokens = self.batch_adapter(batch, self.config)
-        if sample:
-            output = self.model(model_input, target_tokens=target_tokens)
-        else:
-            # Use the posterior mean for evaluation; training still samples z.
-            encoded = self.model.encode(model_input)
-            output = AutoencoderOutput(
-                logits=self.model.decode(encoded.embedding, target_tokens=target_tokens),
-                z=encoded.embedding, embedding=encoded.embedding, aux=encoded.aux,
-            )
-        return batch_x, output
 
     def _unpack_prepared_batch(
         self,
