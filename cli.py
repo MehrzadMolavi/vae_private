@@ -34,13 +34,15 @@ def build_parser():
     analysis = commands.add_parser("analysis", help="Analyze saved latent spaces without retraining")
     analyses = analysis.add_subparsers(dest="analysis", required=True)
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("-l", "--latent", required=True, help="Saved latent NPZ archive")
+    ## common arguments for all analysis subcommands
+    common.add_argument("latent_space", help="Saved latent NPZ archive")
     common.add_argument("-o", "--out", help="Figure output; numeric results are saved beside it as .npz")
     common.add_argument("-n", "--n-sample", type=int, help="Maximum number of rows sampled without replacement")
     common.add_argument("-se", "--seed", type=int, default=42)
     common.add_argument("-sp", "--split", choices=["all", "train", "valid", "test"], default="all")
+    ## sub_sub_commands for each analysis method and their unique arguments
     for method, description in (("pca", "PCA projection"), ("tsne", "t-SNE projection"), ("umap", "UMAP projection"), ('flodr', "FloDR projection")):
-        command = analyses.add_parser(method, parents=[common], aliases=["t-sne"] if method == "tsne" else [], help=description)
+        command = analyses.add_parser(method, parents=[common], help=description)
         command.add_argument("-cl", "--color-by", choices=["none", "split", "log-variance"], default="none")
         if method == "tsne":
             command.add_argument("--perplexity", type=float, default=5.0)
@@ -206,7 +208,7 @@ def _analysis_projection(args):
     from analysis.pipeline import create_projection
 
     result = create_projection(
-        args.latent, args.analysis_method, output=args.out, n_sample=args.n_sample,
+        args.latent_space, args.analysis_method, output=args.out, n_sample=args.n_sample,
         seed=args.seed, split=args.split, color_by=args.color_by,
         perplexity=getattr(args, "perplexity", 5.0),
         n_neighbors=getattr(args, "n_neighbors", 15), min_dist=getattr(args, "min_dist", 0.1),
