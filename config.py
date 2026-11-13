@@ -148,9 +148,13 @@ class ExperimentSettings:
     data: DataSettings
     autoencoder: AutoencoderSettings
     training: TrainingSettings
-    path_model_save: str = "./practice/autoencoder_model.pt"
+    path_model_save: str | None = None
     seed: int = 42
     device: str = "auto"
+
+    def __post_init__(self):
+        if self.path_model_save is None:
+            self.path_model_save = f"./models/{self.run_name}.pt"
 
     @property
     def run_name(self):
