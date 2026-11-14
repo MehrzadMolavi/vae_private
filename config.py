@@ -148,7 +148,8 @@ class ExperimentSettings:
     data: DataSettings
     autoencoder: AutoencoderSettings
     training: TrainingSettings
-    path_model_save: str | None = None
+    path_model_save: str | None = "def"
+    path_latent_output: str | None = "def"
     seed: int = 42
     device: str = "auto"
 
@@ -515,7 +516,7 @@ def load_config(path: str | Path | None = None) -> ExperimentSettings:
         data=data_settings,
         autoencoder=AutoencoderSettings(model_name, params),
         training=training,
-        **_mapping(raw.get("paths", {}), "paths", {"path_model_save"}),
+        **_mapping(raw.get("paths", {}), "paths", {"path_model_save", "path_latent_output"}),
         **_mapping(raw.get("runtime", {}), "runtime", {"seed", "device"}),
     )
     _positive_int(settings.seed, "runtime.seed", minimum=0)

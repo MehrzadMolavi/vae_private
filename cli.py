@@ -25,8 +25,6 @@ def build_parser():
     ## the second sub_command, training
     train = commands.add_parser("train", help="Train from a saved representation file", formatter_class=argparse.RawTextHelpFormatter)
     train.add_argument("config", help="Path to the training configuration file")
-    train.add_argument("latent_output", help="Full path to save the latent NPZ file.\n"
-                                        "Set to 'None' to skip latent export or 'def' to use the default path.")
     train.add_argument("-j", "--job", help="Make slurm files for a single job.", action="store_true")
     train.add_argument("-l", "--list-models", help="List the registered autoencoder architectures", action="store_true")
     train.set_defaults(handler=_train)
@@ -137,7 +135,6 @@ def _train(args):
     if args.job:
         data_dict = {
             "train_config": args.config,
-            "latent_out": args.latent_output,
         }
         path = os.path.dirname(os.path.abspath(__file__))
         with open(f"{path}/templates/default_slurm.sh", "r") as f:
@@ -161,12 +158,12 @@ def _train(args):
         train_ratio=data.train_ratio,
         valid_ratio=data.valid_ratio,
     )
-    save_latents = True if args.latent_output is not None else False
+    save_latents = settings.path_latent_output is not None
     result = train_autoencoder(
         settings,
         dataset,
         batch_adapter=get_batch_adapter(data.batch_adapter),
-        path_latent_output=args.latent_output,
+        path_latent_output=settings.path_latent_output,
         save_latents=save_latents,
         path_source_data=path_data,
     )
