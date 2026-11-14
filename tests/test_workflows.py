@@ -125,7 +125,7 @@ def test_data_override_and_no_latent_export(tmp_path):
     assert (
         main(["nhc", "train", "--config", config, "--data", "input.npz", "--no-latent-export"]) == 0
     )
-    assert Path("model.pt").exists() and not Path("practice/latent").exists()
+    assert Path("model.pt").exists() and not Path("latents").exists()
 
 
 def test_filtered_molecule_names_stay_aligned(tmp_path):
@@ -179,8 +179,8 @@ def test_real_nhc_generation(tmp_path):
 def test_postprocess_and_model_listing(tmp_path, capsys):
     np.savez("latent.npz", embeddings=np.arange(12, dtype=float).reshape(-1, 1))
     assert main(["nhc", "postprocess", "--latent-output", "latent.npz", "--run-name", "smoke"]) == 0
-    assert Path("practice/pca/pca_smoke.png").stat().st_size > 1000
-    assert Path("practice/tsne/tsne_smoke.png").stat().st_size > 1000
+    assert Path("analysis/pca/pca_smoke.png").stat().st_size > 1000
+    assert Path("analysis/tsne/tsne_smoke.png").stat().st_size > 1000
     assert main(["list-autoencoder-models"]) == 0
     assert "mlp_encoder_gru_decoder_vae" in capsys.readouterr().out
 

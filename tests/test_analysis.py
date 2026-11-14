@@ -66,13 +66,13 @@ def trained_case():
         smiles=smiles, selfies=selfies, names=[f"m{i}" for i in range(12)],
     )
     config = {
-        "data": {"path": "data.npz"}, "paths": {"path_model_save": "trained.pt"},
+        "data": {"path": "data.npz"}, "paths": {"path_model_save": "trained.pt", "path_latent_output": "trained_latent.npz"},
         "runtime": {"device": "cpu", "seed": 7},
         "autoencoder": {"params": {"size_z": 2, "layers": [8], "hidden_size": 8}},
         "training": {"num_epochs": 1, "batch_size": 4},
     }
     Path("train.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
-    assert main(["nhc", "train", "--config", "train.yaml", "--latent-output", "trained_latent.npz"]) == 0
+    assert main(["nhc", "train", "--config", "train.yaml"]) == 0
     return tokens
 
 
