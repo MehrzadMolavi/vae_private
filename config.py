@@ -21,7 +21,7 @@ class DataSettings:
     ----------
     path : str, optional
         Input or output filesystem path. Relative paths use the current working directory.
-        Default: ``'./practice/representations/nhc_ligand_representations.npz'``.
+        Default: ``'dataset.npz'``.
     format : str, optional
         Persisted representation format; the current loader supports token_indices_npz.
         Default: ``'token_indices_npz'``.
@@ -45,7 +45,7 @@ class DataSettings:
         Default: ``'token_index_batch_to_flat_one_hot'``.
     """
 
-    path: str = "./practice/representations/nhc_ligand_representations.npz"
+    path: str = "dataset.npz"
     format: str = "token_indices_npz"
     representation_key: str | None = "token_indices"
     split_source: str = "file_or_create"
@@ -135,8 +135,13 @@ class ExperimentSettings:
     training : TrainingSettings
         Batch size, epoch count, learning rates, and KL-divergence weight.
     path_model_save : str, optional
-        Destination model checkpoint path.
-        Default: ``'./practice/autoencoder_model.pt'``.
+        Destination model checkpoint path. ``'def'`` (or ``None``) uses
+        ``./models/{run_name}.pt``.
+        Default: ``'def'``.
+    path_latent_output : str, optional
+        Destination latent NPZ path. ``'def'`` uses ``./latents/{run_name}.npz``;
+        ``None`` (YAML ``null``) skips latent export.
+        Default: ``'def'``.
     seed : int, optional
         Seed for reproducible data splits and Python, NumPy, and PyTorch random generators.
         Default: ``42``.
@@ -154,8 +159,11 @@ class ExperimentSettings:
     device: str = "auto"
 
     def __post_init__(self):
-        if self.path_model_save is None:
-            self.path_model_save = f"./models/{self.run_name}.pt"
+        ## resolve the "def" keyword into the default paths, which share the same run name
+        if self.path_model_save is None or self.path_model_save == "def":
+            object.__setattr__(self, "path_model_save", f"./models/{self.run_name}.pt")
+        if self.path_latent_output == "def":
+            object.__setattr__(self, "path_latent_output", f"./latents/{self.run_name}.npz")
 
     @property
     def run_name(self):
@@ -234,11 +242,11 @@ class DataWorkflowSettings:
         Default: ``'nhc_seed42'``.
     path_output : str, optional
         Destination compressed representation NPZ file.
-        Default: ``'./practice/representations/nhc_ligand_representations.npz'``.
+        Default: ``'./data/nhc_ligand_representations.npz'``.
     path_xyz_dir : str | None, optional
         Root for the original category folders, or None to suppress folder creation. The
         generator does not write XYZ coordinates.
-        Default: ``'./practice/xyz/'``.
+        Default: ``None``.
     seed : int, optional
         Seed for reproducible data splits and Python, NumPy, and PyTorch random generators.
         Default: ``42``.
@@ -258,8 +266,8 @@ class DataWorkflowSettings:
 
     dataset: str = "nhc"
     run_name: str = "nhc_seed42"
-    path_output: str = "./practice/representations/nhc_ligand_representations.npz"
-    path_xyz_dir: str | None = "./practice/xyz/"
+    path_output: str = "./data/nhc_ligand_representations.npz"
+    path_xyz_dir: str | None = None
     seed: int = 42
     num_cores: int | None = None
     train_ratio: float = 0.8

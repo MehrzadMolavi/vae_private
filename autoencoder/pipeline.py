@@ -19,7 +19,7 @@ from autoencoder.tokens import tokenizer_metadata, validate_tokenizer
 from config import ExperimentSettings, resolve_device
 
 
-DEFAULT_LATENT_OUTPUT_DIR = Path("practice") / "latent"
+DEFAULT_LATENT_OUTPUT_DIR = Path("latents")
 
 
 @dataclass
@@ -533,9 +533,9 @@ def path_default_latent_output(run_name: str) -> Path:
     Returns
     -------
     pathlib.Path
-        Default NPZ path under practice/latent/ for the run label.
+        Default NPZ path under latents/ for the run label.
     """
-    return DEFAULT_LATENT_OUTPUT_DIR / f"latent_{run_name}.npz"
+    return DEFAULT_LATENT_OUTPUT_DIR / f"{run_name}.npz"
 
 
 @dataclass(frozen=True)

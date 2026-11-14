@@ -13,7 +13,12 @@ from analysis.data import LatentDataset
 
 def _output_path(latent_path, method, output):
     """Resolve an analysis figure path without allowing latent-data overwrite."""
-    path = Path(output).expanduser() if output is not None else Path("practice/analysis") / f"{method}_{Path(latent_path).stem}.png"
+    if output is not None:
+        path = Path(output).expanduser()
+    else:
+        ## default: next to the latent file, named after it (the run name) plus the method
+        latent = Path(latent_path).expanduser()
+        path = latent.with_name(f"{latent.stem}_{method}.png")
     if path.with_suffix(".npz").resolve() == Path(latent_path).expanduser().resolve():
         raise ValueError("Analysis numeric output would overwrite the input latent archive; choose another --out")
     return path
@@ -29,8 +34,8 @@ def create_projection(latent_path, method, *, output=None, n_sample=None, seed=4
     method
         ``"pca"``, ``"tsne"``, or ``"umap"``.
     output
-        Optional figure path.  When omitted, a method-specific path under
-        ``practice/analysis`` is used.
+        Optional figure path.  When omitted, ``<run name>_<method>.png`` is
+        written in the same directory as the latent file.
     n_sample
         Optional maximum number of rows sampled after split filtering.
     seed
@@ -79,7 +84,7 @@ def create_decay(latent_path, model_path, *, output=None, n_sample=None, seed=42
     latent_path, model_path
         Latent NPZ and composed-model checkpoint.  Their fingerprints must match.
     output
-        Optional figure path; defaults under ``practice/analysis``.
+        Optional figure path; defaults to ``<run name>_decay.png`` beside the latent file.
     n_sample, seed, split
         Row selection controls.  ``seed`` also controls random endpoint pairs.
     device

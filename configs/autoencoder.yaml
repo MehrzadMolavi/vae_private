@@ -1,5 +1,5 @@
 data:
-  path: ./practice/representations/nhc_ligand_representations.npz
+  path: nhc_ligand_representations.npz # path to the data file, output of c2mci data. default is dataset.npz
   format: token_indices_npz
   representation_key: token_indices
   split:

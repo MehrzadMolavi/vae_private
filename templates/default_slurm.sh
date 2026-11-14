@@ -12,4 +12,4 @@ export PYENV_ROOT="$HOME/.pyenv" && export PATH="$PYENV_ROOT/bin/:$PATH"
 eval "$(pyenv init --path)" && eval "$(pyenv init -)"
 pyenv activate vae_py313
 
-c2mci train {train_config} {latent_out}
+c2mci train {train_config}
