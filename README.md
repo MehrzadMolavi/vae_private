@@ -83,6 +83,16 @@ c2mci data configs/data.yaml
 c2mci data configs/data.yaml --skip-roundtrip-check
 ```
 
+Which ligands are enumerated is configured in the `ligands` section: `ligands.path`
+points to a ligand library YAML (default: the built-in `configs/ligands.yaml`)
+and `ligands.templates` lists the templates to generate (default `[bidentate]`;
+available: `monodentate`, `bidentate`, `WW`, `WLW`, `WBL`, `WBLB`, `BLB`).
+The library has a `fragments` section (roles `wingtip`, `right_wingtip`, `backbone`,
+`linker`, each with a `tag`, optional `mirror: true` for fragments written with a
+`[*]` attachment marker, and `items` as `[SMILES, name]` pairs) and a `templates`
+section (each with `name`, `folder`, an ordered `slots` list of roles and an optional
+`symmetry_tag`). Copy the built-in file to add fragments or define new templates.
+
 The output path (`paths.path_output`), worker count (`runtime.num_cores`), seed,
 split ratios and the optional xyz folder root (`paths.path_xyz_dir`, `null` by
 default, meaning no xyz folders) are all set in the YAML. The command saves a
@@ -218,15 +228,6 @@ two CPUs, activates the `vae_py313` pyenv environment, writes its log to
 runs `c2mci train <config>`. Edit the template to change the environment or
 resources; account, partition, memory and time limits can also be passed as
 `sbatch` options.
-
-The root [gpu.sh](gpu.sh) is a standalone alternative. It requests one GPU and
-eight CPUs, checks that CUDA is available, and runs `c2mci train` with the
-virtual environment at `$HOME/vae_env`:
-
-```bash
-sbatch gpu.sh                              # uses configs/autoencoder.yaml
-sbatch gpu.sh configs/my_experiment.yaml
-```
 
 Generate the representation archive once (for example in a CPU allocation, with
 `runtime.num_cores` set in the data YAML) and reuse it for subsequent GPU jobs:
