@@ -46,4 +46,4 @@ print(f"GPU: {torch.cuda.get_device_name(0)}")
 '
 
 # Start training
-exec "$PYTHON" -u -m cli nhc train --config "$CONFIG" "$@"
+exec "$(dirname "$PYTHON")/c2mci" train "$CONFIG" "$@"

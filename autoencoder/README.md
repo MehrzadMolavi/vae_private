@@ -17,8 +17,11 @@ package.
 
 Training now exports the available posterior means and log-variances alongside
 stable embeddings, row-aligned molecule metadata, split labels, and model
-provenance. See [analysis/README.md](../analysis/README.md) for the analysis CLI
-and inference-only export of existing checkpoints.
+provenance. See [analysis/README.md](../analysis/README.md) for the `c2mci analysis`
+commands and inference-only export of existing checkpoints.
+
+To train from the command line, install the package (`pip install -e .`) and run
+`c2mci train configs/autoencoder.yaml`; see the [main README](../README.md).
 
 ## Expected Data
 
@@ -98,7 +101,7 @@ for data, preprocessing and training settings:
 
 ```yaml
 data:
-  path: ./practice/representations/autoencoder_representations.npz
+  path: ./data/nhc_ligand_representations.npz
   format: token_indices_npz
   representation_key: token_indices
   split:
@@ -109,7 +112,8 @@ data:
     batch_adapter: token_index_batch_to_flat_one_hot
 
 paths:
-  path_model_save: ./practice/autoencoder_model.pt
+  path_model_save: def # def = ./models/{run_name}.pt
+  path_latent_output: def # def = ./latents/{run_name}.npz, null skips latent export
 
 runtime:
   seed: 42
@@ -127,8 +131,8 @@ autoencoder:
 training:
   batch_size: 256
   num_epochs: 100
-  lr_enc: 0.001
-  lr_dec: 0.001
+  lr_enc: 0.0001
+  lr_dec: 0.0001
   kld_alpha: 1.0
   kld_warmup_epochs: 0
   kld_cycle_epochs: null
@@ -229,6 +233,7 @@ train_config = AutoencoderTrainingConfig(
     kld_cycle_epochs=settings.training.kld_cycle_epochs,
     device=device,
     log_dir=settings.tensorboard_log_dir,
+    # optional: eos_index=... and symbols=... enable EOS-aware and molecule-level metrics
 )
 
 trainer = AutoencoderTrainer(
@@ -280,25 +285,30 @@ dataset = load_autoencoder_dataset(
     seed=settings.seed,
     data_format=settings.data.format,
     representation_key=settings.data.representation_key,
-    split_source=settings.data.split.source,
-    train_ratio=settings.data.split.train_ratio,
-    valid_ratio=settings.data.split.valid_ratio,
+    split_source=settings.data.split_source,
+    train_ratio=settings.data.train_ratio,
+    valid_ratio=settings.data.valid_ratio,
 )
-batch_adapter = get_batch_adapter(settings.data.preprocessing.batch_adapter)
+batch_adapter = get_batch_adapter(settings.data.batch_adapter)
 
 result = train_autoencoder(
     settings=settings,
     dataset=dataset,
     batch_adapter=batch_adapter,
+    path_latent_output=settings.path_latent_output,
+    save_latents=settings.path_latent_output is not None,
     path_source_data=settings.data.path,
 )
 ```
 
-The CLI loads the config, loads token-index data from the configured
-`data.path`, resolves the configured batch adapter, and then calls the
-autoencoder pipeline with prepared objects. Dataset-specific generation and
-plotting remain outside this package. Pass `--data` to override `data.path` for
-a single run.
+`c2mci train configs/autoencoder.yaml` does exactly this: it loads the config,
+loads token-index data from the configured `data.path`, resolves the configured
+batch adapter, and then calls the autoencoder pipeline with prepared objects.
+The checkpoint goes to `settings.path_model_save` and the latents to
+`settings.path_latent_output` (both resolved from `def` to
+`./models/{run_name}.pt` and `./latents/{run_name}.npz`; a null latent path
+skips the export). Dataset-specific generation and plotting remain outside this
+package.
 
 ## Custom Architectures
 

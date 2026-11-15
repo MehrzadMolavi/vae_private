@@ -16,7 +16,7 @@ Use the Python environment where the project is installed. If setting up a new
 environment, run these commands from the repository root:
 
 ```bash
-python -m pip install -e ".[plots]" jupyterlab ipykernel
+pip install -e ".[plots]" jupyterlab ipykernel
 python -m jupyter lab
 ```
 
@@ -27,7 +27,8 @@ are no automatic package installations or data-generation jobs in the notebooks.
 The evaluation notebook defaults to the first alphabetically sorted
 `practice/latent/*.npz` file and prints the chosen path. Set `LATENT_PATH` in
 its parameters cell to select a particular experiment or the training notebook's
-output. It selects at most 2,000 rows. The training notebook defaults to
+output; latents written by `c2mci train` go to `./latents/<run_name>.npz` by default,
+not to `practice/latent/`. It selects at most 2,000 rows. The training notebook defaults to
 `practice/representations/nhc_ligand_representations.npz`, samples at most
 256/64/64 rows from the existing train/valid/test splits, uses a smaller instance
 of the same architecture, and runs three epochs on CPU. Its parameter cell
@@ -35,7 +36,8 @@ lets you restore the YAML architecture or change those limits.
 
 These archives are local inputs and are not included in a fresh clone. Missing
 inputs produce a message identifying the required file. Generate representations
-using the root README, or obtain your own local copy. Evaluation additionally
+with `c2mci data configs/data.yaml` (see the root README), or obtain your own local
+copy, and point the notebook's source path at it. Evaluation additionally
 needs saved latents from training or an inference export of a matching checkpoint.
 
 `data.py` contains just one helper: `read_rows(path, key, rows)`. For example,

@@ -1,12 +1,12 @@
-# Detailed flowchart: `cli nhc train`
+# Detailed flowchart: `c2mci train`
 
 Run from the project root:
 
 ```bash
-python -m cli nhc train --config configs/autoencoder.yaml
+c2mci train configs/autoencoder.yaml
 ```
 
-The installed `cli` and `c2mci` commands both dispatch to `cli.main`.
+Install the package first with `pip install -e .`; the `c2mci` (and `cli`) command dispatches to `cli.main`.
 The following figure follows a successful run and its principal failure
 branches. Numbered groups identify the source files. The configuration
 subroutine is expanded in [the configuration flowcharts](config.md).
@@ -14,21 +14,17 @@ subroutine is expanded in [the configuration flowcharts](config.md).
 ```mermaid
 flowchart TD
     subgraph CLI["1. CLI parsing and dispatch - cli.py"]
-        START(["Start: cli nhc train --config FILE"])
-        PARSER["main: build_parser; parse_args<br/>Select nhc / train handler"]
-        ARGOK{"Required --config present<br/>and arguments recognized?"}
+        START(["Start: c2mci train CONFIG"])
+        PARSER["main: build_parser; parse_args<br/>Select train handler"]
+        ARGOK{"Required config argument present<br/>and arguments recognized?"}
         ARGERR(["argparse prints usage / error<br/>Exit status 2"])
         HANDLER["args.handler = _train<br/>Import pipeline, config and preprocessing"]
         LOADCFG[["settings = load_config(args.config)<br/>See config.md for full YAML flow"]]
-        CFGOUT["ExperimentSettings contains<br/>data, autoencoder, training,<br/>path_model_save, seed, device"]
-        DATAOVR{"--data supplied?"}
-        DATACLI["path_data = args.data"]
+        CFGOUT["ExperimentSettings contains<br/>data, autoencoder, training,<br/>path_model_save, path_latent_output, seed, device"]
         DATAYAML["path_data = settings.data.path"]
         START --> PARSER --> ARGOK
         ARGOK -->|No| ARGERR
-        ARGOK -->|Yes| HANDLER --> LOADCFG --> CFGOUT --> DATAOVR
-        DATAOVR -->|Yes| DATACLI
-        DATAOVR -->|No| DATAYAML
+        ARGOK -->|Yes| HANDLER --> LOADCFG --> CFGOUT --> DATAYAML
     end
 
     subgraph INPUT["2. Representation loading - preprocessing.py: load_autoencoder_dataset"]
@@ -52,7 +48,6 @@ flowchart TD
         CHECKSPLIT{"Nonempty train split?<br/>Every ID in range?<br/>No duplicates within or across splits?"}
         VOCAB["If symbols absent, synthesize string IDs<br/>Read scalar-dict symbol_to_index if present;<br/>otherwise enumerate unique_symbols"]
         BUNDLE["Close archive; convert token matrix to torch.long<br/>Select train / valid / test tensors<br/>Return AutoencoderDatasetBundle<br/>with row IDs, dimensions, vocabulary, metadata"]
-        DATACLI --> FMT
         DATAYAML --> FMT
         FMT -->|Yes| NPZ --> KEY
         KEY -->|Yes| HASKEY
@@ -87,10 +82,10 @@ flowchart TD
     end
 
     subgraph SETUP["4. Pipeline setup - autoencoder/pipeline.py: train_autoencoder"]
-        SAVEFLAG{"save_latents =<br/>not --no-latent-export?"}
-        LATENTPATH["Resolve --latent-output if supplied;<br/>otherwise practice/latent/latent_RUN_NAME.npz"]
+        SAVEFLAG{"save_latents =<br/>paths.path_latent_output is not null?"}
+        LATENTPATH["Use paths.path_latent_output;<br/>if def, latents/RUN_NAME.npz"]
         PATHSAFE{"Latent suffix is .npz and resolved path<br/>differs from checkpoint and source NPZ?"}
-        NOLATENT["path_latent_resolved = None<br/>Ignore --latent-output when export disabled"]
+        NOLATENT["path_latent_resolved = None<br/>Ignore path_latent_output when it is null"]
         DEVICE[["resolve_device(settings.device)<br/>auto: CUDA, then MPS, then CPU<br/>Explicit label: torch.device(label)"]]
         SEED["set_seed: Python random, NumPy,<br/>PyTorch CPU and available CUDA RNGs<br/>Print device, run name and seed"]
         LOADERS["Create DataLoaders using batch_size<br/>Train: shuffle=True<br/>Validation: no shuffle<br/>No test loader in this pipeline"]
@@ -223,9 +218,8 @@ flowchart TD
 ## Reading the important branches
 
 The training command consumes an existing representation archive. Molecular
-enumeration and tokenization belong to `nhc generate-representations`, which
-is a separate command. `--data` changes the input for this invocation; it
-does not modify the loaded settings object or the YAML file.
+enumeration and tokenization belong to `c2mci data`, which is a separate
+command. The input is always `data.path` from the training YAML.
 
 `file_or_create` reuses splits only if **all three** saved split arrays exist.
 If they do, malformed arrays fail validation; the loader does not silently
@@ -273,16 +267,16 @@ weights, even if an earlier report had a better validation score.
 
 | CLI option | Effect |
 | --- | --- |
-| `--config FILE` | Required; selects the training YAML passed to `load_config`. |
-| `--data FILE` | Overrides `settings.data.path` when locating the representation archive. |
-| `--latent-output FILE` | Overrides the derived latent path if export is enabled. Must end in `.npz` and differ from the source and checkpoint paths. |
-| `--no-latent-export` | Skips latent path validation, encoding and latent saving; checkpoint saving still occurs. |
+| `CONFIG` (positional) | Required; selects the training YAML passed to `load_config`. |
+| `-j`, `--job` | Writes `<run_name>_train.sh` from `templates/default_slurm.sh` instead of training. |
+| `-l`, `--list-models` | Prints the registered architectures and exits. |
+| `paths.path_latent_output: null` (YAML) | Skips latent path validation, encoding and latent saving; checkpoint saving still occurs. |
 
 | Artifact | Destination / contents |
 | --- | --- |
-| TensorBoard events | `./runs/{settings.run_name}`; loss and effective KL weight every epoch; reconstruction quality on reporting epochs. |
+| TensorBoard events | `./tensorboard/{settings.run_name}`; loss and effective KL weight every epoch; reconstruction quality on reporting epochs. |
 | Model checkpoint | `settings.path_model_save`; model reconstruction metadata, weights, fingerprint, tokenizer, settings and history. Optimizer state is not saved. |
-| Latent archive | `--latent-output` or `practice/latent/latent_{settings.run_name}.npz`; final-model embeddings, posterior statistics, row metadata, splits and provenance. |
+| Latent archive | `paths.path_latent_output` or (if `def`) `latents/{settings.run_name}.npz`; final-model embeddings, posterior statistics, row metadata, splits and provenance. |
 
 The error group shows representative propagation paths. The handler in
 `main()` applies to matching exceptions from the entire dispatched command,

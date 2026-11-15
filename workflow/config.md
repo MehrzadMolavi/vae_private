@@ -5,12 +5,12 @@ settings objects. It exposes two separate loaders:
 
 | Function | Intended YAML | Result | Consumer |
 | --- | --- | --- | --- |
-| `load_config(path=None)` | [configs/autoencoder.yaml](../configs/autoencoder.yaml) | `ExperimentSettings` | `cli nhc train` and Python callers |
+| `load_config(path=None)` | [configs/autoencoder.yaml](../configs/autoencoder.yaml) | `ExperimentSettings` | `c2mci train` and Python callers |
 | `load_data_config(path)` | [configs/data.yaml](../configs/data.yaml) | `DataWorkflowSettings` | NHC representation generation |
 
 Neither loader starts training or generates molecules. They read the file
 afresh on each call, apply defaults, check supported fields and values, and
-return settings. The training CLI requires `--config`; the Python API alone
+return settings. The training CLI requires the config argument; the Python API alone
 can omit the path and use `PATH_CONFIG_DEFAULT`.
 
 ## 1. Training YAML to `ExperimentSettings`
@@ -43,7 +43,7 @@ flowchart TD
         NESTED["Pop split and preprocessing from local data copy<br/>Each must be a string-keyed dict<br/>Default for an absent subsection is empty dict"]
         NESTKEYS{"split keys only source / train_ratio / valid_ratio?<br/>preprocessing keys only batch_adapter?"}
         FLATTEN["Construct DataSettings<br/>Pass remaining data fields directly<br/>split.source becomes split_source<br/>split.train_ratio becomes train_ratio<br/>split.valid_ratio becomes valid_ratio<br/>preprocessing.batch_adapter becomes batch_adapter"]
-        DATADFLT["Apply missing-field defaults<br/>path: practice representation NPZ<br/>format: token_indices_npz<br/>representation_key: token_indices<br/>split_source: file_or_create<br/>train_ratio: 0.8; valid_ratio: 0.1<br/>batch_adapter: token_index_batch_to_flat_one_hot"]
+        DATADFLT["Apply missing-field defaults<br/>path: dataset.npz<br/>format: token_indices_npz<br/>representation_key: token_indices<br/>split_source: file_or_create<br/>train_ratio: 0.8; valid_ratio: 0.1<br/>batch_adapter: token_index_batch_to_flat_one_hot"]
         RATIOS{"Both ratios are int or float, not bool,<br/>finite and strictly positive,<br/>with train_ratio + valid_ratio less than 1?"}
         SOURCE{"split_source is file,<br/>create, or file_or_create?"}
         SECTIONS -->|Yes| DATAMAP --> NESTED --> NESTKEYS
@@ -80,7 +80,7 @@ flowchart TD
     end
 
     subgraph EXPERIMENT["E. Assemble ExperimentSettings and return"]
-        PATHSMAP["Get paths, default empty dict<br/>Only path_model_save is allowed<br/>Default: ./practice/autoencoder_model.pt"]
+        PATHSMAP["Get paths, default empty dict<br/>Only path_model_save and path_latent_output are allowed<br/>Defaults: ./models/RUN_NAME.pt; def"]
         RUNTIMEMAP["Get runtime, default empty dict<br/>Only seed and device are allowed<br/>Defaults: seed=42; device=auto"]
         BUILD["Construct ExperimentSettings using<br/>data=DataSettings<br/>autoencoder=AutoencoderSettings(model_name, params)<br/>training=TrainingSettings<br/>plus paths and runtime fields"]
         SEED{"seed is a Python integer, not bool,<br/>between 0 and 4294967295 inclusive?"}
@@ -137,7 +137,7 @@ the actual learning-rate field defaults of `0.0001`.
 
 | YAML field | Python access after loading | Default / behavior |
 | --- | --- | --- |
-| `data.path` | `settings.data.path` | `./practice/representations/nhc_ligand_representations.npz` |
+| `data.path` | `settings.data.path` | `./data/nhc_ligand_representations.npz` |
 | `data.format` | `settings.data.format` | `token_indices_npz` |
 | `data.representation_key` | `settings.data.representation_key` | `token_indices`; loader can fall back to `representations` and `data` if this default key is missing |
 | `data.split.source` | `settings.data.split_source` | `file_or_create` |
@@ -158,7 +158,8 @@ the actual learning-rate field defaults of `0.0001`.
 | `training.kld_alpha` | `settings.training.kld_alpha` | `1.0`; converted to float |
 | `training.kld_warmup_epochs` | `settings.training.kld_warmup_epochs` | `0` |
 | `training.kld_cycle_epochs` | `settings.training.kld_cycle_epochs` | YAML `null` becomes Python `None` |
-| `paths.path_model_save` | `settings.path_model_save` | `./practice/autoencoder_model.pt` |
+| `paths.path_model_save` | `settings.path_model_save` | `def` (derived `./models/{run_name}.pt`) |
+| `paths.path_latent_output` | `settings.path_latent_output` | `def` (derived `latents/{run_name}.npz`); YAML `null` skips latent export |
 | `runtime.seed` | `settings.seed` | `42` |
 | `runtime.device` | `settings.device` | `auto`; resolved later by the pipeline |
 
@@ -227,8 +228,8 @@ flowchart TD
     CYCLE{"kld_cycle_epochs is not None?"}
     ADDCYCLE["Append _cycle{cycle_epochs}"]
     NAME["Return derived run name"]
-    LOGS["tensorboard_log_dir:<br/>./runs/RUN_NAME"]
-    LATENTS["Pipeline default latent destination:<br/>practice/latent/latent_RUN_NAME.npz"]
+    LOGS["tensorboard_log_dir:<br/>./tensorboard/RUN_NAME"]
+    LATENTS["Pipeline default latent destination:<br/>latents/RUN_NAME.npz"]
     NAMESTART --> LATENT --> FOR --> BASE --> HASZ
     HASZ -->|Yes| ADDZ --> ADDTRAIN
     HASZ -->|No| ADDTRAIN
@@ -309,7 +310,7 @@ each epoch's effective weight, preserving the target in the saved settings.
 
 `load_data_config()` shares `_read_yaml`, `_mapping`, `_settings`,
 `_validate_split`, and `_positive_int` with the training loader. Its schema
-and result type are different; it is not called by `nhc train`.
+and result type are different; it is not called by `c2mci train`.
 
 ```mermaid
 flowchart TD
@@ -357,8 +358,9 @@ flowchart TD
 | --- | --- | --- |
 | `dataset` | `dataset` | `nhc` |
 | `run_name` | `run_name` | Loader derives `nhc_seed{seed}` when absent; dataclass's own default is `nhc_seed42` |
-| `paths.path_output` | `path_output` | `./practice/representations/nhc_ligand_representations.npz` |
-| `paths.path_xyz_dir` | `path_xyz_dir` | `./practice/xyz/` |
+| `paths.path_output` | `path_output` | `./data/nhc_ligand_representations.npz` |
+| `paths.path_xyz_dir` | `path_xyz_dir` | `None` (no xyz folders) |
+| `paths.path_latent_output` | `settings.path_latent_output` | `def` (derived `latents/{run_name}.npz`); YAML `null` skips latent export |
 | `runtime.seed` | `seed` | `42` |
 | `runtime.num_cores` | `num_cores` | `None` |
 | `split.source` | No stored field; popped and checked | `create` is the only accepted value |
@@ -426,7 +428,7 @@ environment-variable expressions or rewrite stored path strings. The file
 readers/writers expand `~` when they consume their paths.
 
 The two YAML files are not automatically combined. The generation output
-must match the training `data.path`, or the CLI must receive `--data`.
+must match the training `data.path`.
 No training settings are read from the generation YAML.
 
 Source references: [config.py](../config.py),
