@@ -69,7 +69,8 @@ def generate_nhc_ligand_representations(
 
     Notes
     -----
-    The existing bidentate-only enumeration is used. Failed SELFIES conversions are
+    The ligand templates chosen by ``ligands.templates`` (default: bidentate only) are
+    enumerated from the fragment library. Failed SELFIES conversions are
     discarded with their names. Canonical molecule identities remove duplicates before
     splitting; the first original SMILES and SELFIES are preserved for each molecule.
     All three generated splits are nonempty. ``paths.path_xyz_dir`` (null by default) only
@@ -77,6 +78,7 @@ def generate_nhc_ligand_representations(
     """
     from config import load_data_config
     from .data import generate_nhc_smiles, smiles_to_selfies_list
+    from ligands import load_ligand_library
     from .tokenizer import build_vocabulary, encode_selfies_to_indices, decode_indices
     from autoencoder.tokens import tokenizer_metadata
     from rdkit import Chem, rdBase
@@ -91,7 +93,10 @@ def generate_nhc_ligand_representations(
     if output.suffix != ".npz":
         raise ValueError("Representation output must end in .npz")
     xyz = cfg.path_xyz_dir
-    smiles, names = generate_nhc_smiles(xyz_dir=xyz, cores=workers)
+    library = load_ligand_library(cfg.path_ligands)
+    smiles, names = generate_nhc_smiles(
+        xyz_dir=xyz, cores=workers, library=library, templates=cfg.ligand_templates
+    )
     if len(smiles) != len(names):
         raise ValueError("Molecular records have inconsistent lengths")
     num_generated = len(smiles)

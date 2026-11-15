@@ -1,7 +1,8 @@
 """Builds the NHC ligand dataset and prepares it for the VAE.
 
 This file does the data steps that come before training:
-    1. Build candidate NHC (N-heterocyclic carbene) ligands as SMILES strings from the components of ``ligands.py``.
+    1. Build candidate NHC (N-heterocyclic carbene) ligands as SMILES strings from the fragments
+       and templates of ``ligands.yaml`` (loaded by the top-level ``ligands.py``).
     2. Convert the SMILES strings to SELFIES and drop those that fail.
     3. Turn encoded molecules into padded tensors.
     4. Split the data into train, validation and test sets.
@@ -9,7 +10,7 @@ This file does the data steps that come before training:
 It also holds a few known experimental absorption maxima (``NHC_WATER``, ``NHC_DCM``) used to label molecules in plots.
 
 Uses:
-    * ``ligands.py``: the fragment lists.
+    * top-level ``ligands.py``: loads the fragment library and templates from ``configs/ligands.yaml``.
     * ``modules.py``: ``reverse_marked_smiles``, which rewrites right-hand
       wingtips so they can be appended.
 
@@ -22,6 +23,7 @@ Used by:
       as ``build_index_tensor``, without the one-hot step.
 """
 
+from itertools import product
 from joblib import Parallel, delayed
 from torch.utils.data import Dataset, Subset
 import os
@@ -32,10 +34,10 @@ import selfies as sf
 from rdkit import Chem
 from rdkit.Chem import AllChem, rdmolfiles
 if __package__:
-    from .ligands import linkers, wingtips, right_wingtips, backbones
+    from ligands import load_ligand_library
     from .modules import reverse_marked_smiles
 else:  # Existing direct imports from NHC notebooks.
-    from ligands import linkers, wingtips, right_wingtips, backbones
+    from ligands import load_ligand_library
     from modules import reverse_marked_smiles
 
 # --- Known experimental absorption data (SMILES -> lambda_max in nm) ---
@@ -196,436 +198,69 @@ def _subdir(category: str, xyz_dir: str | None):
     return path
 
 
-# The following functions are parallel workers
-# Each worker builds every molecule of one ligand category for one fixed
-# first fragment (index ``j`` or ``k1``). Then, ``generate_nhc_smiles`` runs one
-# worker per first fragment over CPU cores in parallel and joins the results.
-
-# The XYZ export inside the workers is commented out. The workers still
-# create the empty category folder under ``xyz_dir`` (the unused ``sd``).
+# Ligands are built from templates (see ``ligands.yaml``): an ordered list of fragment roles
+# whose fragments are concatenated for every combination. ``generate_nhc_smiles`` runs one
+# worker per fragment of the first role, in parallel over CPU cores, and joins the results.
+# The workers still create the empty xyz category folder under ``xyz_dir``, but no xyz
+# files are written.
 
 
-def _monodentate_worker(
-    j: int,
-    wingtips: list[tuple[str, str]],
-    right_wingtips: list[tuple[str, str]],
-    backbones: list[tuple[str, str]],
-    xyz_dir: str | None,
-):
-    """Builds monodentate ligands: wingtip + backbone + right wingtip.
-
-    Unlike the other workers, this one removes duplicate SMILES.
+def _template_worker(template: dict, fragments: dict, first: int, xyz_dir: str | None):
+    """Builds every ligand of one template for one fixed fragment in the first slot.
 
     Parameters
     ----------
-    j : int
-        Index of the left wingtip in ``wingtips``.
-    wingtips : list[tuple[str, str]]
-        Left wingtips as (SMILES, name).
-    right_wingtips : list[tuple[str, str]]
-        Right wingtips as (SMILES with ``[*]``, name).
-    backbones : list[tuple[str, str]]
-        Carbene backbones as (SMILES, name).
+    template : dict
+        Template from the library: ``name`` (name prefix), ``folder`` (xyz category folder),
+        ``slots`` (ordered fragment roles) and ``symmetry_tag`` (append sym/asym to the
+        prefix according to whether the two backbone slots hold the same backbone).
+    fragments : dict
+        Fragment roles from the library, each with ``tag``, ``mirror`` and ``items``
+        (a list of ``(SMILES, name)``).
+    first : int
+        Index of the fixed fragment in the first slot's role.
     xyz_dir : str | None
-        Root folder for XYZ files. If not None, the ``monodentate`` subfolder is created.
+        Root folder for XYZ files. If not None, the template's folder is created.
 
     Returns
     -------
     tuple[list[str], list[str]]
-        The SMILES strings and their names.
+        The SMILES strings and their names, in the order of the nested loops over the slots.
+
+    Notes
+    -----
+    A fragment of a role with ``mirror`` set is rewritten with ``reverse_marked_smiles``
+    (it starts at the atom bonded to ``[*]``) before it is appended. A name is the template
+    prefix followed by ``_<tag><index>_<short name>`` for every slot.
     """
-    local_smiles = []
-    local_names = []
-    seen = set()
-
-    def subdir(category):
-        if xyz_dir is None:
-            return None
-        path = os.path.join(xyz_dir, category)
-        os.makedirs(path, exist_ok=True)
-        return path
-
-    # no xyz file is generated, but the folder is created for consistency with the other workers
-    sd = subdir("monodentate")
-
-    wt1 = wingtips[j]
-
-    for k, bb in enumerate(backbones):
-        for l, wt2 in enumerate(right_wingtips):
-            smi = wt1[0] + bb[0] + reverse_marked_smiles(wt2[0])
-
-            name = (
-                f"mono"
-                f"_W{j}_{_short(wt1[1])}"
-                f"_B{k}_{_short(bb[1])}"
-                f"_RW{l}_{_short(wt2[1])}"
-            )
-            ##_embed_and_save_xyz(name, smi, os.path.join(sd, f"{name}.xyz"))
-            #           print(f'xyz generated for {name}')
-            if smi in seen:
-                continue
-            seen.add(smi)
-
-            local_smiles.append(smi)
-            local_names.append(name)
-
+    _subdir(template["folder"], xyz_dir)
+    slots = template["slots"]
+    items = [fragments[role]["items"] for role in slots]
+    ranges = [[first]] + [range(len(i)) for i in items[1:]]
+    backbone_slots = [n for n, role in enumerate(slots) if role == "backbone"]
+    local_smiles, local_names = [], []
+    for combo in product(*ranges):
+        pieces, parts = [], []
+        for role, fragment_list, index in zip(slots, items, combo):
+            smi, fragment_name = fragment_list[index]
+            if fragments[role]["mirror"]:
+                smi = reverse_marked_smiles(smi)
+            pieces.append(smi)
+            parts.append(f"_{fragments[role]['tag']}{index}_{_short(fragment_name)}")
+        prefix = template["name"]
+        if template["symmetry_tag"]:
+            same = combo[backbone_slots[0]] == combo[backbone_slots[1]]
+            prefix += "_B" + ("sym" if same else "asym")
+        local_smiles.append("".join(pieces))
+        local_names.append(prefix + "".join(parts))
     return local_smiles, local_names
 
 
-def _bidentate_worker(
-    j: int,
-    wingtips: list[tuple[str, str]],
-    right_wingtips: list[tuple[str, str]],
-    backbones: list[tuple[str, str]],
-    linkers: list[tuple[str, str]],
-    xyz_dir: str | None,
-):
-    """Builds bidentate ligands: wingtip + backbone + linker + backbone + right wingtip.
-
-    These ligands have two carbene centres, one in each backbone. The name
-    starts with ``bi_Bsym`` if both backbones are the same, otherwise ``bi_Basym``.
-    Duplicates are not removed.
-
-    Parameters
-    ----------
-    j : int
-        Index of the left wingtip in ``wingtips``.
-    wingtips : list[tuple[str, str]]
-        Left wingtips as (SMILES, name).
-    right_wingtips : list[tuple[str, str]]
-        Right wingtips as (SMILES with ``[*]``, name).
-    backbones : list[tuple[str, str]]
-        Carbene backbones as (SMILES, name).
-    linkers : list[tuple[str, str]]
-        Linkers between the two backbones as (SMILES, name).
-    xyz_dir : str | None
-        Root folder for XYZ files. If not None, the ``bidentate`` subfolder is created.
-
-    Returns
-    -------
-    tuple[list[str], list[str]]
-        The SMILES strings and their names.
-    """
-    local_smiles = []
-    local_names = []
-
-    def subdir(category):
-        if xyz_dir is None:
-            return None
-        path = os.path.join(xyz_dir, category)
-        os.makedirs(path, exist_ok=True)
-        return path
-
-    # no xyz file is generated, but the folder is created for consistency with the other workers
-    sd = subdir("bidentate")
-
-    wt1 = wingtips[j]
-
-    for k1, bb1 in enumerate(backbones):
-        for i, lk in enumerate(linkers):
-            for k2, bb2 in enumerate(backbones):
-                for l, wt2 in enumerate(right_wingtips):
-
-                    smi = wt1[0] + bb1[0] + lk[0] + bb2[0] + reverse_marked_smiles(wt2[0])
-
-                    b_tag = "sym" if k1 == k2 else "asym"
-
-                    name = (
-                        f"bi_B{b_tag}"
-                        f"_W{j}_{_short(wt1[1])}"
-                        f"_B{k1}_{_short(bb1[1])}"
-                        f"_L{i}_{_short(lk[1])}"
-                        f"_B{k2}_{_short(bb2[1])}"
-                        f"_RW{l}_{_short(wt2[1])}"
-                    )
-                    ##_embed_and_save_xyz(name, smi, os.path.join(sd, f"{name}.xyz"))
-                    local_smiles.append(smi)
-                    local_names.append(name)
-
-    return local_smiles, local_names
-
-
-def _ww_worker(
-    j: int,
-    wingtips: list[tuple[str, str]],
-    right_wingtips: list[tuple[str, str]],
-    xyz_dir: str | None,
-):
-    """Builds wingtip + right wingtip combinations (no backbone).
-
-    Parameters
-    ----------
-    j : int
-        Index of the left wingtip in ``wingtips``.
-    wingtips : list[tuple[str, str]]
-        Left wingtips as (SMILES, name).
-    right_wingtips : list[tuple[str, str]]
-        Right wingtips as (SMILES with ``[*]``, name).
-    xyz_dir : str | None
-        Root folder for XYZ files. If not None, the ``comb_WW`` subfolder is created.
-
-    Returns
-    -------
-    tuple[list[str], list[str]]
-        The SMILES strings and their names.
-    """
-    local_smiles = []
-    local_names = []
-
-    def subdir(category):
-        if xyz_dir is None:
-            return None
-        path = os.path.join(xyz_dir, category)
-        os.makedirs(path, exist_ok=True)
-        return path
-
-    # no xyz file is generated, but the folder is created for consistency with the other workers
-    sd = subdir("comb_WW")
-
-    wt1 = wingtips[j]
-
-    for l, wt2 in enumerate(right_wingtips):
-        smi = wt1[0] + reverse_marked_smiles(wt2[0])
-
-        name = f"WW_W{j}_{_short(wt1[1])}_RW{l}_{_short(wt2[1])}"
-        ##_embed_and_save_xyz(name, smi, os.path.join(sd, f"{name}.xyz"))
-        local_smiles.append(smi)
-        local_names.append(name)
-
-    return local_smiles, local_names
-
-
-def _wlw_worker(
-    j: int,
-    wingtips: list[tuple[str, str]],
-    right_wingtips: list[tuple[str, str]],
-    linkers: list[tuple[str, str]],
-    xyz_dir: str | None,
-):
-    """Builds wingtip + linker + right wingtip combinations (no backbone).
-
-    Parameters
-    ----------
-    j : int
-        Index of the left wingtip in ``wingtips``.
-    wingtips : list[tuple[str, str]]
-        Left wingtips as (SMILES, name).
-    right_wingtips : list[tuple[str, str]]
-        Right wingtips as (SMILES with ``[*]``, name).
-    linkers : list[tuple[str, str]]
-        Linkers as (SMILES, name).
-    xyz_dir : str | None
-        Root folder for XYZ files. If not None, the ``comb_WLW`` subfolder is created.
-
-    Returns
-    -------
-    tuple[list[str], list[str]]
-        The SMILES strings and their names.
-    """
-    local_smiles = []
-    local_names = []
-
-    def subdir(category):
-        if xyz_dir is None:
-            return None
-        path = os.path.join(xyz_dir, category)
-        os.makedirs(path, exist_ok=True)
-        return path
-
-    # no xyz file is generated, but the folder is created for consistency with the other workers
-    sd = subdir("comb_WLW")
-
-    wt1 = wingtips[j]
-
-    for i, lk in enumerate(linkers):
-        for l, wt2 in enumerate(right_wingtips):
-            smi = wt1[0] + lk[0] + reverse_marked_smiles(wt2[0])
-
-            name = f"WLW_W{j}_{_short(wt1[1])}_L{i}_{_short(lk[1])}_RW{l}_{_short(wt2[1])}"
-            ##_embed_and_save_xyz(name, smi, os.path.join(sd, f"{name}.xyz"))
-            local_smiles.append(smi)
-            local_names.append(name)
-
-    return local_smiles, local_names
-
-
-def _wbl_worker(
-    j: int,
-    wingtips: list[tuple[str, str]],
-    backbones: list[tuple[str, str]],
-    linkers: list[tuple[str, str]],
-    xyz_dir: str | None,
-):
-    """Builds wingtip + backbone + linker combinations.
-
-    Parameters
-    ----------
-    j : int
-        Index of the wingtip in ``wingtips``.
-    wingtips : list[tuple[str, str]]
-        Wingtips as (SMILES, name).
-    backbones : list[tuple[str, str]]
-        Carbene backbones as (SMILES, name).
-    linkers : list[tuple[str, str]]
-        Linkers as (SMILES, name).
-    xyz_dir : str | None
-        Root folder for XYZ files. If not None, the ``comb_WBL`` subfolder is created.
-
-    Returns
-    -------
-    tuple[list[str], list[str]]
-        The SMILES strings and their names.
-    """
-    local_smiles = []
-    local_names = []
-
-    def subdir(category):
-        if xyz_dir is None:
-            return None
-        path = os.path.join(xyz_dir, category)
-        os.makedirs(path, exist_ok=True)
-        return path
-
-    # no xyz file is generated, but the folder is created for consistency with the other workers
-    sd = subdir("comb_WBL")
-
-    wt = wingtips[j]
-
-    for k, bb in enumerate(backbones):
-        for i, lk in enumerate(linkers):
-
-            smi = wt[0] + bb[0] + lk[0]
-
-            name = f"WBL" f"_W{j}_{_short(wt[1])}" f"_B{k}_{_short(bb[1])}" f"_L{i}_{_short(lk[1])}"
-            ##_embed_and_save_xyz(name, smi, os.path.join(sd, f"{name}.xyz"))
-            local_smiles.append(smi)
-            local_names.append(name)
-
-    return local_smiles, local_names
-
-
-def _wblb_worker(
-    j: int,
-    wingtips: list[tuple[str, str]],
-    backbones: list[tuple[str, str]],
-    linkers: list[tuple[str, str]],
-    xyz_dir: str | None,
-):
-    """Builds wingtip + backbone + linker + backbone combinations.
-
-    Parameters
-    ----------
-    j : int
-        Index of the wingtip in ``wingtips``.
-    wingtips : list[tuple[str, str]]
-        Wingtips as (SMILES, name).
-    backbones : list[tuple[str, str]]
-        Carbene backbones as (SMILES, name).
-    linkers : list[tuple[str, str]]
-        Linkers as (SMILES, name).
-    xyz_dir : str | None
-        Root folder for XYZ files. If not None, the ``comb_WBLB`` subfolder is created.
-
-    Returns
-    -------
-    tuple[list[str], list[str]]
-        The SMILES strings and their names.
-    """
-    local_smiles = []
-    local_names = []
-
-    def subdir(category):
-        if xyz_dir is None:
-            return None
-        path = os.path.join(xyz_dir, category)
-        os.makedirs(path, exist_ok=True)
-        return path
-
-    # no xyz file is generated, but the folder is created for consistency with the other workers
-    sd = subdir("comb_WBLB")
-
-    wt = wingtips[j]
-
-    for k1, bb1 in enumerate(backbones):
-        for i, lk in enumerate(linkers):
-            for k2, bb2 in enumerate(backbones):
-
-                smi = wt[0] + bb1[0] + lk[0] + bb2[0]
-
-                name = (
-                    f"WBLB"
-                    f"_W{j}_{_short(wt[1])}"
-                    f"_B{k1}_{_short(bb1[1])}"
-                    f"_L{i}_{_short(lk[1])}"
-                    f"_B{k2}_{_short(bb2[1])}"
-                )
-                ##_embed_and_save_xyz(name, smi, os.path.join(sd, f"{name}.xyz"))
-                local_smiles.append(smi)
-                local_names.append(name)
-
-    return local_smiles, local_names
-
-
-def _blb_worker(
-    k1: int, backbones: list[tuple[str, str]], linkers: list[tuple[str, str]], xyz_dir: str | None
-):
-    """Builds backbone + linker + backbone combinations (no wingtips).
-
-    Parameters
-    ----------
-    k1 : int
-        Index of the first backbone in ``backbones``.
-    backbones : list[tuple[str, str]]
-        Carbene backbones as (SMILES, name).
-    linkers : list[tuple[str, str]]
-        Linkers as (SMILES, name).
-    xyz_dir : str | None
-        Root folder for XYZ files. If not None, the ``comb_BLB`` subfolder is created.
-
-    Returns
-    -------
-    tuple[list[str], list[str]]
-        The SMILES strings and their names.
-    """
-    local_smiles = []
-    local_names = []
-
-    def subdir(category):
-        if xyz_dir is None:
-            return None
-        path = os.path.join(xyz_dir, category)
-        os.makedirs(path, exist_ok=True)
-        return path
-
-    # no xyz file is generated, but the folder is created for consistency with the other workers
-    sd = subdir("comb_BLB")
-
-    bb1 = backbones[k1]
-
-    for i, lk in enumerate(linkers):
-        for k2, bb2 in enumerate(backbones):
-
-            smi = bb1[0] + lk[0] + bb2[0]
-
-            name = (
-                f"BLB"
-                f"_B{k1}_{_short(bb1[1])}"
-                f"_L{i}_{_short(lk[1])}"
-                f"_B{k2}_{_short(bb2[1])}"
-            )
-            ##_embed_and_save_xyz(name, smi, os.path.join(sd, f"{name}.xyz"))
-            local_smiles.append(smi)
-            local_names.append(name)
-
-    return local_smiles, local_names
-
-
-def generate_nhc_smiles(xyz_dir: str = None, cores: int = 24):
+def generate_nhc_smiles(xyz_dir: str = None, cores: int = 24, library: dict | None = None, templates=None):
     """The main function to build the NHC ligand dataset as SMILES strings.
 
     This function uses joblib to run one worker per first fragment in parallel.
-    Each worker builds every molecule of one ligand category for one fixed
-    first fragment.
+    Each worker builds every molecule of one template for one fixed first fragment.
     The SMILES are not checked with RDKit here, and duplicates are not
     removed. Invalid molecules are dropped later by ``smiles_to_selfies_list``.
 
@@ -633,9 +268,15 @@ def generate_nhc_smiles(xyz_dir: str = None, cores: int = 24):
     ----------
     xyz_dir : str | None
         Root folder for XYZ files. Each worker creates
-        its category subfolder here, but no XYZ files are written now. Defaults to None (no folders).
+        its template's category subfolder here, but no XYZ files are written now.
+        Defaults to None (no folders).
     cores : int
         Number of parallel worker processes. Defaults to 24.
+    library : dict | None
+        Ligand library from ``ligands.load_ligand_library``. None uses the built-in
+        ``ligands.yaml``.
+    templates : list[str] | None
+        Keys of the templates to build, in order. None builds ``["bidentate"]``.
 
     Returns
     -------
@@ -643,103 +284,31 @@ def generate_nhc_smiles(xyz_dir: str = None, cores: int = 24):
         The SMILES strings and their names, in
         the same order.
 
-    Notes
-    -----
-        Only the bidentate category is built now. The other six categories
-        (monodentate, WW, WLW, WBL, WBLB, BLB) are commented out below.
+    Raises
+    ------
+    ValueError
+        If a requested template is not defined in the library.
     """
-    # TODO: explain why only the bidentate category is enabled and the
-    # other categories are commented out.
+    if library is None:
+        library = load_ligand_library()
+    templates = ["bidentate"] if templates is None else list(templates)
+    unknown = [t for t in templates if t not in library["templates"]]
+    if unknown:
+        raise ValueError(f"Unknown ligand template(s) {unknown}; available: {sorted(library['templates'])}")
 
     all_smiles, all_names = [], []
-
-    # -------------------------
-    # 1. Monodentate
-    # -------------------------
-    # results = Parallel(n_jobs=cores, backend="loky")(
-    #     delayed(_monodentate_worker)(j, wingtips, right_wingtips, backbones, xyz_dir)
-    #     for j in range(len(wingtips))
-    # )
-
-    # for s, n in results:
-    #     all_smiles.extend(s)
-    #     all_names.extend(n)
-
-    # -------------------------
-    # 2. Bidentate
-    # -------------------------
-    # "loky" runs workers as separate processes, not threads, so the
-    # CPU-heavy RDKit work is not held back by Python's GIL.
-    # "loky" runs workers as separate processes, not threads, so the
-    # CPU-heavy RDKit work is not held back by Python's GIL.
-    results = Parallel(n_jobs=cores, backend="loky")(
-        delayed(_bidentate_worker)(j, wingtips, right_wingtips, backbones, linkers, xyz_dir)
-        for j in range(len(wingtips))
-    )
-
-    for s, n in results:
-        all_smiles.extend(s)
-        all_names.extend(n)
-
-    # -------------------------
-    # 3. WW
-    # -------------------------
-    # results = Parallel(n_jobs=cores, backend="loky")(
-    #     delayed(_ww_worker)(j, wingtips, right_wingtips, xyz_dir)
-    #     for j in range(len(wingtips))
-    # )
-
-    # for s, n in results:
-    #     all_smiles.extend(s)
-    #     all_names.extend(n)
-
-    # -------------------------
-    # 4. WLW
-    # -------------------------
-    # results = Parallel(n_jobs=cores, backend="loky")(
-    #     delayed(_wlw_worker)(j, wingtips, right_wingtips, linkers, xyz_dir)
-    #     for j in range(len(wingtips))
-    # )
-
-    # for s, n in results:
-    #     all_smiles.extend(s)
-    #     all_names.extend(n)
-
-    # -------------------------
-    # 5. WBL
-    # -------------------------
-    # results = Parallel(n_jobs=cores, backend="loky")(
-    #     delayed(_wbl_worker)(j, wingtips, backbones, linkers, xyz_dir)
-    #     for j in range(len(wingtips))
-    # )
-
-    # for s, n in results:
-    #     all_smiles.extend(s)
-    #     all_names.extend(n)
-
-    # -------------------------
-    # 6. WBLB
-    # -------------------------
-    # results = Parallel(n_jobs=cores, backend="loky")(
-    #     delayed(_wblb_worker)(j, wingtips, backbones, linkers, xyz_dir)
-    #     for j in range(len(wingtips))
-    # )
-
-    # for s, n in results:
-    #     all_smiles.extend(s)
-    #     all_names.extend(n)
-
-    # -------------------------
-    # 7. BLB
-    # -------------------------
-    # results = Parallel(n_jobs=cores, backend="loky")(
-    #     delayed(_blb_worker)(k1, backbones, linkers, xyz_dir)
-    #     for k1 in range(len(backbones))
-    # )
-
-    # for s, n in results:
-    #     all_smiles.extend(s)
-    #     all_names.extend(n)
+    for key in templates:
+        template = library["templates"][key]
+        count = len(library["fragments"][template["slots"][0]]["items"])
+        # "loky" runs workers as separate processes, not threads, so the
+        # CPU-heavy RDKit work is not held back by Python's GIL.
+        results = Parallel(n_jobs=cores, backend="loky")(
+            delayed(_template_worker)(template, library["fragments"], first, xyz_dir)
+            for first in range(count)
+        )
+        for smiles, names in results:
+            all_smiles.extend(smiles)
+            all_names.extend(names)
 
     print(f"Generated {len(all_smiles)} molecules (with {cores} cores using joblib parallel).")
     return all_smiles, all_names

@@ -21,7 +21,7 @@ cli = "cli:main"
 c2mci = "cli:main"
 
 [tool.setuptools]
-py-modules = ["cli", "config", "preprocessing"]
+py-modules = ["cli", "config", "ligands", "preprocessing"]
 
 [tool.setuptools.packages.find]
 where = ["."]

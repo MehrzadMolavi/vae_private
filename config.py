@@ -263,6 +263,13 @@ class DataWorkflowSettings:
     validate_roundtrip : bool, optional
         Whether to check that token decoding reproduces up to 100 input SELFIES strings.
         Default: ``True``.
+    path_ligands : str | None, optional
+        Fragment library YAML (fragments and assembly templates). None uses the built-in
+        ``configs/ligands.yaml``.
+        Default: ``None``.
+    ligand_templates : list[str], optional
+        Keys of the library templates to generate, for example ``bidentate`` or ``WBLB``.
+        Default: ``['bidentate']``.
     """
 
     dataset: str = "nhc"
@@ -274,6 +281,8 @@ class DataWorkflowSettings:
     train_ratio: float = 0.8
     valid_ratio: float = 0.1
     validate_roundtrip: bool = True
+    path_ligands: str | None = None
+    ligand_templates: list[str] = field(default_factory=lambda: ["bidentate"])
 
 
 def _mapping(value, name, allowed=None):
@@ -566,7 +575,7 @@ def load_data_config(path: str | Path) -> DataWorkflowSettings:
     remaining fraction after training and validation becomes the test split.
     """
     raw = _read_yaml(path)
-    unknown = set(raw) - {"dataset", "run_name", "paths", "runtime", "split", "validation"}
+    unknown = set(raw) - {"dataset", "run_name", "paths", "runtime", "split", "validation", "ligands"}
     if unknown:
         raise ValueError(f"Unknown config sections: {sorted(unknown)}")
     paths = _mapping(raw.pop("paths", {}), "paths", {"path_output", "path_xyz_dir"})
@@ -577,6 +586,7 @@ def load_data_config(path: str | Path) -> DataWorkflowSettings:
     validation = _mapping(raw.pop("validation", {}), "validation")
     if set(validation) - {"roundtrip"}:
         raise ValueError("Unknown validation setting")
+    ligands = _mapping(raw.pop("ligands", {}), "ligands", {"path", "templates"})
     raw.setdefault("run_name", f"nhc_seed{runtime.get('seed', 42)}")
     settings = _settings(
         DataWorkflowSettings,
@@ -586,6 +596,8 @@ def load_data_config(path: str | Path) -> DataWorkflowSettings:
         **runtime,
         **split,
         validate_roundtrip=validation.get("roundtrip", True),
+        path_ligands=ligands.get("path"),
+        ligand_templates=ligands.get("templates", ["bidentate"]),
     )
     if settings.dataset != "nhc":
         raise ValueError("Only dataset: nhc is supported")
@@ -597,6 +609,9 @@ def load_data_config(path: str | Path) -> DataWorkflowSettings:
         _positive_int(settings.num_cores, "runtime.num_cores")
     if not isinstance(settings.validate_roundtrip, bool):
         raise ValueError("validation.roundtrip must be a boolean")
+    templates = settings.ligand_templates
+    if not isinstance(templates, list) or not templates or not all(isinstance(t, str) for t in templates):
+        raise ValueError("ligands.templates must be a non-empty list of template names")
     return settings
 
 

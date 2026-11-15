@@ -154,23 +154,33 @@ def test_filtered_molecule_names_stay_aligned(tmp_path):
     )
 
 
-def test_real_nhc_generation(tmp_path):
-    from datasets.db_nhc import data
+def _small_ligand_library(tmp_path):
+    """Write a ligand library with the first fragments of the built-in one."""
+    from ligands import load_ligand_library
 
+    library = load_ligand_library()
+    sizes = {"wingtip": 2, "right_wingtip": 2, "backbone": 1, "linker": 1}
+    fragments = {
+        role: {"tag": spec["tag"], **({"mirror": True} if spec["mirror"] else {}),
+               "items": [list(i) for i in spec["items"][: sizes[role]]]}
+        for role, spec in library["fragments"].items()
+    }
+    templates = {k: dict(v) for k, v in library["templates"].items()}
+    path = tmp_path / "ligands.yaml"
+    path.write_text(yaml.safe_dump({"fragments": fragments, "templates": templates}), encoding="utf-8")
+    return str(path)
+
+
+def test_real_nhc_generation(tmp_path):
     config = write_config(
         tmp_path / "data.yaml",
         {
             "paths": {"path_output": "real.npz", "path_xyz_dir": None},
             "runtime": {"num_cores": 1},
+            "ligands": {"path": _small_ligand_library(tmp_path), "templates": ["bidentate"]},
         },
     )
-    with (
-        patch.object(data, "wingtips", data.wingtips[:2]),
-        patch.object(data, "right_wingtips", data.right_wingtips[:2]),
-        patch.object(data, "backbones", data.backbones[:1]),
-        patch.object(data, "linkers", data.linkers[:1]),
-    ):
-        assert main(["nhc", "generate-representations", "--config", config]) == 0
+    assert main(["data", config]) == 0
     bundle = load_autoencoder_dataset("real.npz", 42)
     # Swapping the two ends produces one chemical duplicate, despite different SELFIES.
     assert len(bundle.data) == 3 and bundle.size_v > 1
@@ -428,3 +438,30 @@ def test_custom_loss_receives_warmup_weight_without_changing_target(tmp_path):
     assert received == pytest.approx([0.0, 0.5, 1.0, 0.0])
     assert result.history["kld_alpha"] == pytest.approx(received)
     assert trainer.config.kld_alpha == 1.0
+
+
+def test_ligand_templates_build_expected_names(tmp_path):
+    from datasets.db_nhc.data import generate_nhc_smiles
+    from ligands import load_ligand_library
+
+    library = load_ligand_library(_small_ligand_library(tmp_path))
+    smiles, names = generate_nhc_smiles(None, 1, library, ["WW", "BLB"])
+    assert len(smiles) == len(names) == 4 + 1
+    assert names[0] == "WW_W0_isopropyl_RW0_isopropyl"
+    assert names[-1].startswith("BLB_B0_") and "_L0_" in names[-1]
+    _, bi_names = generate_nhc_smiles(None, 1, library, ["bidentate"])
+    assert bi_names[0].startswith("bi_Bsym_W0_") and "_RW0_" in bi_names[0]
+    with pytest.raises(ValueError, match="Unknown ligand template"):
+        generate_nhc_smiles(None, 1, library, ["missing"])
+
+
+def test_ligand_library_validation(tmp_path):
+    from ligands import load_ligand_library
+
+    bad = tmp_path / "bad.yaml"
+    bad.write_text(yaml.safe_dump({
+        "fragments": {"wingtip": {"tag": "W", "items": [["C", "x"]]}},
+        "templates": {"t": {"slots": ["wingtip", "missing"]}},
+    }), encoding="utf-8")
+    with pytest.raises(ValueError, match="slots"):
+        load_ligand_library(bad)
