@@ -125,3 +125,6 @@ ENV/
 practice/
 runs/
 latest_Images/
+
+# jupyter notebook for analysis practice
+analysis/*.ipynb
