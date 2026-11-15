@@ -69,14 +69,16 @@ TensorBoard stores these values, also saved in the checkpoint's `metadata.histor
 | `Loss/kl_loss` | Raw KL divergence, averaged over samples and latent dimensions | Every epoch |
 | `KL/alpha` | Scheduled KL weight | Every epoch |
 | `KL/weighted` | KL contribution after multiplying by alpha | Every epoch |
-| `Recon/train`, `Recon/valid` | Token accuracy (%) | Reporting epochs |
+| `Recon/train`, `Recon/valid`, `Recon/test` | Token accuracy (%) | Reporting epochs |
 | `Recon/{split}_sequence_accuracy` | Exact SELFIES reconstruction (%) | Reporting epochs |
 | `Recon/{split}_sequence_correct`, `Recon/{split}_sequence_total` | Exact SELFIES matches and evaluated rows | Reporting epochs |
 | `Recon/{split}_molecule_accuracy` | Same decoded molecule (%) using RDKit | Reporting epochs |
 | `Recon/{split}_molecule_correct`, `Recon/{split}_molecule_total` | Correct molecules and evaluated rows | Reporting epochs |
 | `Recon/{split}_decode_rate`, `Recon/{split}_termination_rate` | Valid molecule and EOS termination rates (%) | Reporting epochs |
 
-Here `{split}` is `train` or `valid`. Training reconstruction checks cover up to five
+Here `{split}` is `train`, `valid` or `test`. The test split (when it is not empty) is
+only monitored: it is evaluated at every report but never used to choose the best epoch
+or to stop early, which stay validation-based. Training reconstruction checks cover up to five
 batches by default; validation covers the full loader. Molecule metrics require EOS
 and vocabulary symbols, supplied by the standard pipeline. Sequence metrics compare
 the SELFIES representation exactly, including EOS, without requiring RDKit.

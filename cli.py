@@ -31,7 +31,7 @@ def build_parser():
     argparse.ArgumentParser
         Parser with three sub-commands: ``data`` (generate the NHC representation NPZ from a
         YAML), ``train`` (train from a YAML, write slurm files with ``-j`` or list models with
-        ``-l``) and ``analysis`` (``pca``, ``tsne``, ``umap``, ``flodr``, ``decay`` and
+        ``-l``) and ``analysis`` (``pca``, ``tsne``, ``umap``, ``flodr``, ``decay``, ``evaluate`` and
         ``export`` on saved latents).
     """
     parser = argparse.ArgumentParser(description="C2MCI workflows", formatter_class=argparse.RawTextHelpFormatter)
@@ -100,6 +100,14 @@ def build_parser():
     decay.add_argument("-fpr", "--fp-radius", type=int, default=2)
     decay.add_argument("-fpb", "--fp-bits", type=int, default=2048)
     decay.set_defaults(handler=_analysis_decay)
+    evaluate = analyses.add_parser("evaluate", help="Score a trained checkpoint on the test (or another) split")
+    evaluate.add_argument("-m", "--model", required=True, help="Composed-model checkpoint")
+    evaluate.add_argument("-d", "--data", required=True, help="Token-index representation NPZ archive")
+    evaluate.add_argument("-sp", "--split", choices=["train", "valid", "test", "all"], default="test")
+    evaluate.add_argument("-o", "--out", help="Optional JSON file for the metrics")
+    evaluate.add_argument("-bs", "--batch-size", type=int, default=256)
+    _add_device_argument(evaluate)
+    evaluate.set_defaults(handler=_analysis_evaluate)
     export = analyses.add_parser("export", help="Export richer latents from an existing checkpoint")
     export.add_argument("-m", "--model", required=True)
     export.add_argument("-d", "--data", required=True, help="Token-index representation NPZ archive")
@@ -356,6 +364,28 @@ def _analysis_decay(args):
         fp_radius=args.fp_radius, fp_bits=args.fp_bits,
     )
     print(f"Figure: {figure}\nNumeric results: {data}")
+
+
+def _analysis_evaluate(args):
+    """Run ``analysis evaluate`` and print the reconstruction metrics.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed arguments with ``model``, ``data``, ``split``, ``out`` (optional JSON path),
+        ``batch_size`` and ``device``.
+
+    Returns
+    -------
+    None
+        The metrics are printed (and written to ``out`` when given).
+    """
+    from analysis.pipeline import evaluate_model
+
+    evaluate_model(
+        args.model, args.data, split=args.split, device=args.device,
+        batch_size=args.batch_size, output=args.out,
+    )
 
 
 def _analysis_export(args):

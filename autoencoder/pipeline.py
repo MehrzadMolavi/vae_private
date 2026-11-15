@@ -187,6 +187,11 @@ def train_autoencoder(
         dataset.data_valid,
         batch_size=settings.training.batch_size,
     )
+    # The test split is only monitored (TensorBoard); it never drives model selection.
+    test_loader = (
+        DataLoader(dataset.data_test, batch_size=settings.training.batch_size)
+        if len(dataset.data_test) else None
+    )
 
     model_params = dict(settings.autoencoder.params)
     model_params.update(
@@ -220,6 +225,7 @@ def train_autoencoder(
     ).fit(
         train_loader,
         val_loader,
+        test_loader,
     )
     model = training_result.model
     history = training_result.history

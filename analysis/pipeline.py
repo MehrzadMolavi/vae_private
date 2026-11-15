@@ -197,3 +197,86 @@ def export_latents(model_path, data_path, output, *, device="auto", batch_size=4
         path_checkpoint=model_path, architecture=model.architecture_name,
     )
     return output
+
+
+def evaluate_model(model_path, data_path, *, split="test", device="auto", batch_size=256, output=None):
+    """Score a trained checkpoint's reconstructions on one split of a representation file.
+
+    Parameters
+    ----------
+    model_path
+        Composed-model checkpoint saved by the training pipeline.
+    data_path
+        Token-index representation NPZ whose tokenizer dimensions and ordered vocabulary
+        must match the checkpoint. Its saved split indices (or the checkpoint's seeded split
+        settings when none are saved) select the rows.
+    split
+        ``"train"``, ``"valid"``, ``"test"`` (default) or ``"all"``.
+    device
+        ``"auto"`` (default; CUDA, then MPS, then CPU), ``"cpu"``, ``"cuda"`` or ``"cuda:N"``.
+    batch_size
+        Maximum number of representations scored in one forward pass.
+    output
+        Optional JSON path where the metrics are saved.
+
+    Returns
+    -------
+    dict[str, float]
+        ``token_accuracy`` (percent, PAD/EOS excluded) plus the same sequence and molecule
+        metrics that training logs as ``Recon/{split}_*`` (molecule metrics need an EOS token
+        in the vocabulary and RDKit), and ``num_rows``.
+
+    Notes
+    -----
+    Scoring uses the deterministic posterior mean, like the training reports. The model is
+    never trained or modified.
+    """
+    import json
+
+    import torch
+    from torch.utils.data import DataLoader
+
+    from autoencoder.inference import load_autoencoder_checkpoint
+    from autoencoder.trainer import AutoencoderTrainer, AutoencoderTrainingConfig
+    from preprocessing import get_batch_adapter, load_autoencoder_dataset
+
+    if split not in ("train", "valid", "test", "all"):
+        raise ValueError("split must be train, valid, test, or all")
+    model, checkpoint = load_autoencoder_checkpoint(model_path, device=device)
+    experiment = checkpoint.get("configs", {}).get("experiment", {})
+    settings = experiment.get("data", {})
+    dataset = load_autoencoder_dataset(
+        data_path, seed=experiment.get("seed", 42),
+        data_format=settings.get("format", "token_indices_npz"),
+        representation_key=settings.get("representation_key", "token_indices"),
+        split_source=settings.get("split_source", "file_or_create"),
+        train_ratio=settings.get("train_ratio", 0.8), valid_ratio=settings.get("valid_ratio", 0.1),
+    )
+    tokenizer = checkpoint.get("tokenizer", {})
+    if (
+        tokenizer.get("size_s") != dataset.size_s or tokenizer.get("size_v") != dataset.size_v
+        or tokenizer.get("symbol_to_index") != dataset.symbol_to_index
+    ):
+        raise ValueError("Representation vocabulary or sequence length does not match the checkpoint tokenizer")
+    rows = {"train": dataset.data_train, "valid": dataset.data_valid, "test": dataset.data_test, "all": dataset.data}[split]
+    if len(rows) == 0:
+        raise ValueError(f"The {split} split is empty")
+    config = AutoencoderTrainingConfig(
+        size_s=dataset.size_s, size_v=dataset.size_v, num_epochs=0, lr_enc=0.0, lr_dec=0.0,
+        kld_alpha=0.0, device=next(model.parameters()).device,
+        eos_index=dataset.tokenizer["eos_index"], symbols=dataset.unique_symbols,
+    )
+    adapter = get_batch_adapter(settings.get("batch_adapter", "token_index_batch_to_flat_one_hot"))
+    trainer = AutoencoderTrainer(model, config, batch_adapter=adapter)
+    quality = trainer.evaluate_quality(DataLoader(rows, batch_size=batch_size))
+    metrics = {"token_accuracy": float(quality), **{k: float(v) for k, v in trainer.last_metrics.items()}}
+    metrics["num_rows"] = int(len(rows))
+    print(f"Split: {split} | rows: {len(rows)}")
+    for name, value in metrics.items():
+        print(f"  {name}: {value:.4g}")
+    if output is not None:
+        output = Path(output).expanduser()
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(json.dumps({"split": split, "model": str(model_path), "data": str(data_path), **metrics}, indent=2), encoding="utf-8")
+        print(f"Metrics: {output}")
+    return metrics

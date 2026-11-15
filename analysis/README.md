@@ -42,6 +42,22 @@ representation archive. This performs inference only:
 c2mci analysis export --model model.pt --data representations.npz --out latents.npz
 ```
 
+### Scoring a pre-trained model
+
+`analysis evaluate` reports reconstruction metrics of a saved checkpoint on the test split
+(or `--split train|valid|all`) without retraining. They are the same metrics training logs
+(token accuracy, sequence accuracy, and molecule accuracy/decode rate when the vocabulary
+has an EOS token):
+
+```bash
+c2mci analysis evaluate --model model.pt --data representations.npz              # test split
+c2mci analysis evaluate -m model.pt -d representations.npz -sp valid -o metrics.json
+```
+
+The representation file must match the checkpoint's vocabulary and sequence length; rows
+come from its saved split indices, so use the same file the model was trained on to score
+the original test set.
+
 Use `--device` (`-dv`; `auto` by default, which picks CUDA, then MPS, then CPU; or `cpu`, `cuda`, `cuda:N`), and `--batch-size` to bound
 inference memory. The representation vocabulary and sequence length must match
 the checkpoint. The source representation archive must contain SMILES or

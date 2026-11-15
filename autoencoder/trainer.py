@@ -217,7 +217,7 @@ class AutoencoderTrainer:
         self._set_model_sequence_length(config.size_s)
         self.optimizer = optimizer or self._build_optimizer()
 
-    def fit(self, train_loader, val_loader) -> AutoencoderTrainingResult:
+    def fit(self, train_loader, val_loader, test_loader=None) -> AutoencoderTrainingResult:
         """Train the model and return the model plus training history.
 
         Parameters
@@ -226,6 +226,12 @@ class AutoencoderTrainer:
             Iterable of training batches.
         val_loader : torch.utils.data.DataLoader
             Iterable of validation batches.
+        test_loader : torch.utils.data.DataLoader | None, optional
+            Iterable of test batches. When given, test reconstruction quality is evaluated at
+            every report and logged to TensorBoard (``Recon/test*``) and the history
+            (``test_quality``, ``test_*``). It is only monitored: best-epoch selection and
+            early stopping use the validation set alone.
+            Default: ``None``.
 
         Returns
         -------
@@ -248,6 +254,8 @@ class AutoencoderTrainer:
             "train_quality": [],
             "valid_quality": [],
         }
+        if test_loader is not None:
+            history["test_quality"] = []
 
         best_valid_quality = float("-inf")
         best_state = None
@@ -281,6 +289,12 @@ class AutoencoderTrainer:
                 )
                 train_metrics = dict(self.last_metrics)
                 valid_quality = self.evaluate_quality(val_loader)
+                valid_metrics = dict(self.last_metrics)
+                test_quality = None
+                if test_loader is not None:
+                    test_quality = self.evaluate_quality(test_loader)
+                    test_metrics = dict(self.last_metrics)
+                    self.last_metrics = valid_metrics  # reports below use validation metrics
 
                 history["report_epoch"].append(epoch)
                 history["train_quality"].append(train_quality)
@@ -288,7 +302,12 @@ class AutoencoderTrainer:
 
                 writer.add_scalar("Recon/train", train_quality, epoch)
                 writer.add_scalar("Recon/valid", valid_quality, epoch)
-                for split, metrics in (("train", train_metrics), ("valid", self.last_metrics)):
+                splits = [("train", train_metrics), ("valid", valid_metrics)]
+                if test_quality is not None:
+                    history["test_quality"].append(test_quality)
+                    writer.add_scalar("Recon/test", test_quality, epoch)
+                    splits.append(("test", test_metrics))
+                for split, metrics in splits:
                     for name, value in metrics.items():
                         history.setdefault(f"{split}_{name}", []).append(value)
                         writer.add_scalar(f"Recon/{split}_{name}", value, epoch)
@@ -303,6 +322,7 @@ class AutoencoderTrainer:
                     f"KL weight {kld_alpha:.4g} | "
                     f"train {train_quality:.1f}% | "
                     f"val tokens {valid_quality:.1f}%{molecule_report}"
+                    + (f" | test tokens {test_quality:.1f}%" if test_quality is not None else "")
                 )
 
                 if valid_quality > best_valid_quality:
