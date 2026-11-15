@@ -42,7 +42,7 @@ representation archive. This performs inference only:
 c2mci analysis export --model model.pt --data representations.npz --out latents.npz
 ```
 
-Use `--device cpu` (the default) or a CUDA device, and `--batch-size` to bound
+Use `--device` (`-dv`; `auto` by default, which picks CUDA, then MPS, then CPU; or `cpu`, `cuda`, `cuda:N`), and `--batch-size` to bound
 inference memory. The representation vocabulary and sequence length must match
 the checkpoint. The source representation archive must contain SMILES or
 SELFIES for chemical decay; geometry plots also work without molecule strings.
@@ -62,7 +62,16 @@ c2mci analysis pca latents.npz --out plots/pca.png --color-by split
 c2mci analysis tsne latents.npz --out plots/tsne.png --perplexity 30 --n-sample 500 --seed 42
 c2mci analysis umap latents.npz --out plots/umap.png --n-neighbors 15 --min-dist 0.1
 c2mci analysis flodr latents.npz --out plots/flodr.png
+c2mci analysis pca latents.npz --device cpu   # force scikit-learn instead of cuML
 ```
+
+`--device` (`-dv`) works the same way for projections, `decay` and `export`, and is `auto`
+by default. For PCA, t-SNE and UMAP, `auto` uses the GPU through `cuml` when it and a CUDA
+device are available, and otherwise falls back to scikit-learn (PCA, t-SNE) and `umap-learn`
+(UMAP). `cuda` (or `cuda:N`) raises an error when no GPU is found and `cpu` forces the CPU.
+FloDR is only available on the GPU, so it fails with a clear error under `--device cpu` or
+when no GPU is present. The device that ran is saved as `device` in the numeric `.npz` next
+to each figure.
 
 The available figure extensions are PNG,
 PDF, and SVG. Every figure has a companion NPZ with `coordinates`, the method
@@ -103,8 +112,8 @@ The metrics have distinct meanings:
   original and decoded molecules. Radius and bit count are configurable.
 
 Decay restores the model and vocabulary from the checkpoint and rejects a
-fingerprint mismatch. It uses CPU by default; pass `--device cuda` to decode
-on a GPU. `--batch-size` (`-bs`) controls how many interpolation points are decoded
+fingerprint mismatch. It uses `--device auto` by default (CUDA, then MPS, then CPU); pass
+`--device cpu` or `--device cuda` to choose explicitly. `--batch-size` (`-bs`) controls how many interpolation points are decoded
 together. Projections and decay use the same sampling and split options.
 
 The numeric companion NPZ includes `fractions`, the full `(pairs, steps)`

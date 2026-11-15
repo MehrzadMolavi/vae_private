@@ -1,10 +1,14 @@
 """PCA, t-SNE, UMAP, and FloDR projections with reproducible numeric sidecars.
 
+PCA, t-SNE and UMAP use cuML on the GPU when available and otherwise scikit-learn /
+``umap-learn`` on the CPU (see ``resolve_projection_device``); FloDR needs a GPU.
+
 Each operation writes both a figure and an NPZ file.  The NPZ output contains the
 two-dimensional coordinates, effective algorithm parameters, and the source row
 metadata needed to trace every point back to the representation archive.
 """
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -33,6 +37,43 @@ class ProjectionResult:
     data_path: Path
 
 
+def gpu_available() -> bool:
+    """Report whether RAPIDS cuML and a CUDA device can be used."""
+    try:
+        import cuml  # noqa: F401
+        import cupy
+
+        return cupy.cuda.runtime.getDeviceCount() > 0
+    except Exception:  # missing package, driver or device
+        return False
+
+
+def resolve_projection_device(device: str = "auto") -> str:
+    """Resolve a device label to ``"cuda"`` or ``"cpu"`` for the projections.
+
+    Accepts the same labels as the ``--device`` option of ``analysis decay`` and
+    ``analysis export`` (``auto``, ``cpu``, ``cuda``, ``cuda:N``).  ``auto`` uses the GPU
+    (cuML) when cuML and a CUDA device are available and otherwise the CPU (scikit-learn
+    for PCA and t-SNE, ``umap-learn`` for UMAP).  An explicit ``cuda`` raises when cuML or
+    a CUDA device is missing instead of falling back; ``cuda:N`` also selects GPU ``N``.
+    """
+    label = str(device)
+    if label == "cpu":
+        return "cpu"
+    if label != "auto" and not (label == "cuda" or re.fullmatch(r"cuda:\d+", label)):
+        raise ValueError(f"device must be auto, cpu, cuda or cuda:N for projections, got {device!r}")
+    if gpu_available():
+        if ":" in label:
+            import cupy
+
+            cupy.cuda.Device(int(label.split(":")[1])).use()
+        return "cuda"
+    if label != "auto":
+        raise RuntimeError(f"device {label!r} needs the cuml package and a CUDA device; use 'auto' or 'cpu'")
+    print("No GPU/cuML found; using the CPU (scikit-learn / umap-learn).")
+    return "cpu"
+
+
 def _seed(seed):
     """Validate a seed accepted by NumPy and projection libraries."""
     if isinstance(seed, bool) or not isinstance(seed, int) or not 0 <= seed < 2**32:
@@ -47,12 +88,26 @@ class DimensionalityReducer:
     dataset
         Selected latent rows to project.  All result coordinates and metadata keep
         this dataset's row order.
+    device
+        ``"auto"`` (default) runs PCA, t-SNE and UMAP on the GPU with cuML when one is
+        available and otherwise on the CPU with scikit-learn (PCA, t-SNE) and
+        ``umap-learn`` (UMAP).  ``"cuda"`` or ``"cuda:N"`` requires the GPU and ``"cpu"``
+        forces the CPU.  FloDR always needs a GPU.
     """
 
-    def __init__(self, dataset: LatentDataset):
+    def __init__(self, dataset: LatentDataset, device: str = "auto"):
         """Validate and retain the latent matrix used by all projection methods."""
         _matrix(dataset.embeddings, "embeddings")
         self.dataset = dataset
+        self.requested_device = device
+        self._device = None
+
+    @property
+    def device(self) -> str:
+        """Device in use, ``"cuda"`` or ``"cpu"``; resolved on first use."""
+        if self._device is None:
+            self._device = resolve_projection_device(self.requested_device)
+        return self._device
 
     def run_pca(self, save_path, *, color_by="none", title=None):
         """Run deterministic principal-component analysis.
@@ -66,7 +121,10 @@ class DimensionalityReducer:
             Coordinates, figure path, and NPZ sidecar path.  The sidecar also
             includes the explained-variance ratios.
         """
-        from cuml.decomposition import PCA
+        if self.device == "cuda":
+            from cuml.decomposition import PCA
+        else:
+            from sklearn.decomposition import PCA
 
         if len(self.dataset.embeddings) < 2:
             raise ValueError("PCA requires at least two latent rows")
@@ -77,6 +135,7 @@ class DimensionalityReducer:
         if points.shape[1] == 1:
             points = np.column_stack((points[:, 0], np.zeros(len(points))))
         return self._save(points, "pca", save_path, color_by, title, {
+            "device": self.device,
             "explained_variance_ratio": np.nan_to_num(reducer.explained_variance_ratio_),
         })
 
@@ -100,7 +159,14 @@ class DimensionalityReducer:
         ProjectionResult
             Figure and row-aligned numeric results.
         """
-        from cuml.manifold import TSNE
+        if self.device == "cuda":
+            from cuml.manifold import TSNE
+
+            extra = {"method": "fft"}
+        else:
+            from sklearn.manifold import TSNE
+
+            extra = {}
 
         _seed(seed)
         if len(self.dataset.embeddings) < 3:
@@ -111,11 +177,13 @@ class DimensionalityReducer:
         points = TSNE(
             n_components=2, perplexity=perplexity, random_state=seed,
             init="pca" if self.dataset.embeddings.shape[1] >= 2 else "random",
-            method="fft",
+            **extra,
         ).fit_transform(self.dataset.embeddings)
         if hasattr(points, "get"):
             points = points.get()
-        return self._save(points, "tsne", save_path, color_by, title, {"perplexity": perplexity, "seed": seed})
+        return self._save(points, "tsne", save_path, color_by, title, {
+            "perplexity": perplexity, "seed": seed, "device": self.device,
+        })
 
 
     def run_umap(self, save_path, *, n_neighbors=15, min_dist=0.1, seed=42, color_by="none", title=None):
@@ -129,7 +197,10 @@ class DimensionalityReducer:
         ProjectionResult
             Figure and row-aligned numeric results.
         """
-        from cuml.manifold import UMAP
+        if self.device == "cuda":
+            from cuml.manifold import UMAP
+        else:
+            from umap import UMAP
 
         _seed(seed)
         if len(self.dataset.embeddings) < 3:
@@ -146,7 +217,7 @@ class DimensionalityReducer:
         if hasattr(points, "get"):
             points = points.get()
         return self._save(points, "umap", save_path, color_by, title, {
-            "n_neighbors": n_neighbors, "min_dist": min_dist, "seed": seed,
+            "n_neighbors": n_neighbors, "min_dist": min_dist, "seed": seed, "device": self.device,
         })
 
     def run_flodr(
@@ -185,6 +256,10 @@ class DimensionalityReducer:
         ProjectionResult
             Figure and row-aligned numeric results.
         """
+        if self.requested_device == "cpu" or not gpu_available():
+            raise RuntimeError("FloDR is only available on a GPU (needs cuml and a CUDA device)")
+        if device is None and str(self.requested_device).startswith("cuda"):
+            device = self.requested_device
         from flodr import FloDR
 
         _seed(seed)
@@ -198,7 +273,7 @@ class DimensionalityReducer:
         #"edge_batch": 100000,
         return self._save(
             points, "flodr", save_path, color_by, title, {
-            "w": w, "axes": axes, "density": density, "max_iter": max_iter, "seed": seed,
+            "w": w, "axes": axes, "density": density, "max_iter": max_iter, "seed": seed, "device": "cuda",
         })
 
     def _save(self, points, method, path, color_by, title, parameters):

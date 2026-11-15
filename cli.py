@@ -6,6 +6,23 @@ import argparse
 import yaml
 import os
 
+def _add_device_argument(parser, projection=False):
+    """Add the ``-dv/--device`` option shared by projections, ``decay`` and ``export``.
+
+    The values are the ones accepted by ``config.resolve_device``: ``auto`` (the default,
+    CUDA, then MPS, then CPU), ``cpu``, ``cuda`` or ``cuda:N`` (and ``mps`` where the
+    command runs on torch).  For the projections (PCA, t-SNE, UMAP, FloDR) ``auto`` means
+    cuML on a CUDA GPU when available, else scikit-learn / umap-learn on the CPU.
+    """
+    help_text = "Device: auto (default), cpu, cuda or cuda:N"
+    if projection:
+        help_text += ". auto uses the GPU (cuML) if available, else the CPU (scikit-learn / "
+        help_text += "umap-learn); cuda requires the GPU. FloDR always needs a GPU"
+    else:
+        help_text += ", mps. auto picks CUDA, then MPS, then CPU"
+    parser.add_argument("-dv", "--device", default="auto", help=help_text)
+
+
 def build_parser():
     """Build the single project command-line parser.
 
@@ -60,6 +77,7 @@ def build_parser():
     for method, description in (("pca", "PCA projection"), ("tsne", "t-SNE projection"), ("umap", "UMAP projection"), ('flodr', "FloDR projection")):
         command = analyses.add_parser(method, parents=[common], help=description)
         command.add_argument("-cl", "--color-by", choices=["none", "split", "log-variance"], default="none")
+        _add_device_argument(command, projection=True)
         if method == "tsne":
             command.add_argument("--perplexity", type=float, default=5.0)
         if method == "umap":
@@ -72,7 +90,7 @@ def build_parser():
     decay.add_argument("-np", "--n-pairs", type=int, default=50)
     decay.add_argument("-ns", "--n-steps", type=int, default=11)
     decay.add_argument("-bs", "--batch-size", type=int, default=256)
-    decay.add_argument("-dv", "--device", default="cpu")
+    _add_device_argument(decay)
     decay.add_argument("-fpr", "--fp-radius", type=int, default=2)
     decay.add_argument("-fpb", "--fp-bits", type=int, default=2048)
     decay.set_defaults(handler=_analysis_decay)
@@ -81,7 +99,7 @@ def build_parser():
     export.add_argument("-d", "--data", required=True, help="Token-index representation NPZ archive")
     export.add_argument("-o", "--out", required=True, help="Destination latent NPZ archive")
     export.add_argument("-bs", "--batch-size", type=int, default=4096)
-    export.add_argument("-dv", "--device", default="cpu")
+    _add_device_argument(export)
     export.set_defaults(handler=_analysis_export)
 
     return parser
@@ -285,7 +303,7 @@ def _analysis_projection(args):
     args : argparse.Namespace
         Parsed arguments with ``latent_space``, ``analysis_method``, ``out`` (None writes
         ``<latent stem>_<method>.png`` beside the latent file), ``n_sample``, ``seed``,
-        ``split``, ``color_by`` and the method-specific ``perplexity``, ``n_neighbors`` and
+        ``split``, ``color_by``, ``device`` and the method-specific ``perplexity``, ``n_neighbors`` and
         ``min_dist``.
 
     Returns
@@ -300,6 +318,7 @@ def _analysis_projection(args):
         seed=args.seed, split=args.split, color_by=args.color_by,
         perplexity=getattr(args, "perplexity", 5.0),
         n_neighbors=getattr(args, "n_neighbors", 15), min_dist=getattr(args, "min_dist", 0.1),
+        device=args.device,
     )
     print(f"Figure: {result.figure_path}\nNumeric results: {result.data_path}")
 

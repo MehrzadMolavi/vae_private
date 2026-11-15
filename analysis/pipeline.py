@@ -24,7 +24,7 @@ def _output_path(latent_path, method, output):
     return path
 
 
-def create_projection(latent_path, method, *, output=None, n_sample=None, seed=42, split="all", color_by="none", perplexity=5.0, n_neighbors=15, min_dist=0.1, title=None):
+def create_projection(latent_path, method, *, output=None, n_sample=None, seed=42, split="all", color_by="none", perplexity=5.0, n_neighbors=15, min_dist=0.1, title=None, device="auto"):
     """Project selected latent rows and save visual and numeric outputs.
 
     Parameters
@@ -50,6 +50,10 @@ def create_projection(latent_path, method, *, output=None, n_sample=None, seed=4
         UMAP settings; ignored by other methods.
     title
         Optional figure title.
+    device
+        ``"auto"`` uses the GPU (cuML) for PCA, t-SNE and UMAP when available and falls back
+        to scikit-learn / ``umap-learn`` on the CPU; ``"cuda"`` or ``"cuda:N"`` requires the
+        GPU; ``"cpu"`` forces the CPU.  FloDR always needs a GPU.
 
     Returns
     -------
@@ -65,7 +69,7 @@ def create_projection(latent_path, method, *, output=None, n_sample=None, seed=4
     from analysis.projections import DimensionalityReducer
 
     data = LatentDataset.load(latent_path).select(n_sample=n_sample, seed=seed, split=split)
-    reducer = DimensionalityReducer(data)
+    reducer = DimensionalityReducer(data, device=device)
     path = _output_path(latent_path, method, output)
     options = {"color_by": color_by, "title": title}
     if method == "pca":
@@ -82,7 +86,7 @@ def create_projection(latent_path, method, *, output=None, n_sample=None, seed=4
     return result
 
 
-def create_decay(latent_path, model_path, *, output=None, n_sample=None, seed=42, split="all", device="cpu", **options):
+def create_decay(latent_path, model_path, *, output=None, n_sample=None, seed=42, split="all", device="auto", **options):
     """Run interpolation decay using the checkpoint that produced the latents.
 
     Parameters
@@ -94,7 +98,8 @@ def create_decay(latent_path, model_path, *, output=None, n_sample=None, seed=42
     n_sample, seed, split
         Row selection controls.  ``seed`` also controls random endpoint pairs.
     device
-        Device on which decoder inference runs.
+        Device on which decoder inference runs: ``"auto"`` (default; CUDA, then MPS, then
+        CPU), ``"cpu"``, ``"cuda"`` or ``"cuda:N"``.
     **options
         Arguments forwarded to :meth:`analysis.decay.LatentDistance.compute`, such
         as ``n_pairs``, ``n_steps``, ``similarity``, and ``batch_size``.
@@ -116,7 +121,7 @@ def create_decay(latent_path, model_path, *, output=None, n_sample=None, seed=42
     return paths
 
 
-def export_latents(model_path, data_path, output, *, device="cpu", batch_size=4096):
+def export_latents(model_path, data_path, output, *, device="auto", batch_size=4096):
     """Generate an analysis-ready latent archive without retraining.
 
     Parameters
@@ -129,7 +134,8 @@ def export_latents(model_path, data_path, output, *, device="cpu", batch_size=40
     output
         Destination latent NPZ.  It must differ from both input paths.
     device
-        Device used for encoder inference.
+        Device used for encoder inference: ``"auto"`` (default; CUDA, then MPS, then
+        CPU), ``"cpu"``, ``"cuda"`` or ``"cuda:N"``.
     batch_size
         Maximum number of representations encoded in one forward pass.
 

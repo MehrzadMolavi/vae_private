@@ -29,6 +29,12 @@ FloDR projections (`c2mci analysis flodr`) additionally require the `flodr`
 package, which is not part of the extras. Check the installation with
 `c2mci --help`.
 
+PCA, t-SNE and UMAP run on the GPU with RAPIDS `cuml` by default. When `cuml` or a
+CUDA device is missing they fall back to the CPU (scikit-learn for PCA and t-SNE,
+`umap-learn` for UMAP). `-dv/--device` selects the behaviour, as for `decay` and `export`: `auto` (default),
+`cuda` (fail if no GPU) or `cpu` (force the CPU). FloDR is GPU-only. `cuml` is not
+part of the extras; install the build matching your CUDA version.
+
 ## Symbols
 
 * ``size_b``: batch size
