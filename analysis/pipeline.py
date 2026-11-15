@@ -69,9 +69,12 @@ def create_projection(latent_path, method, *, output=None, n_sample=None, seed=4
     from analysis.projections import DimensionalityReducer
 
     data = LatentDataset.load(latent_path).select(n_sample=n_sample, seed=seed, split=split)
-    reducer = DimensionalityReducer(data, device=device)
+    reducer = DimensionalityReducer(data)
     path = _output_path(latent_path, method, output)
-    options = {"color_by": color_by, "title": title}
+    options = {
+        "color_by": color_by, "title": title,
+        "highlight_smiles": highlight_smiles, "highlight_labels": highlight_labels,
+    }
     if method == "pca":
         result = reducer.run_pca(path, **options)
     elif method == "tsne":
