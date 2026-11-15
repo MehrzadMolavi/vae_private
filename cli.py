@@ -80,6 +80,12 @@ def build_parser():
         _add_device_argument(command, projection=True)
         if method == "tsne":
             command.add_argument("--perplexity", type=float, default=5.0)
+        if method == "flodr":
+            command.add_argument("--w", type=float, default=50.0, help="Weight of the distance-order term (>= 0)")
+            command.add_argument("--axes", choices=["variance", "heat"], default="variance", help="Initialization geometry")
+            command.add_argument("--density", action=argparse.BooleanOptionalAction, default=True, help="Fit the residual density")
+            command.add_argument("--max-iter", type=int, help="Training steps (default: FloDR's own)")
+            command.add_argument("--quiet", action="store_true", help="Hide the training progress bar")
         if method == "umap":
             command.add_argument("--n-neighbors", type=int, default=15)
             command.add_argument("--min-dist", type=float, default=0.1)
@@ -303,8 +309,8 @@ def _analysis_projection(args):
     args : argparse.Namespace
         Parsed arguments with ``latent_space``, ``analysis_method``, ``out`` (None writes
         ``<latent stem>_<method>.png`` beside the latent file), ``n_sample``, ``seed``,
-        ``split``, ``color_by``, ``device`` and the method-specific ``perplexity``, ``n_neighbors`` and
-        ``min_dist``.
+        ``split``, ``color_by``, ``device`` and the method-specific ``perplexity``, ``n_neighbors``,
+        ``min_dist`` and FloDR's ``w``, ``axes``, ``density``, ``max_iter`` and ``quiet``.
 
     Returns
     -------
@@ -318,7 +324,9 @@ def _analysis_projection(args):
         seed=args.seed, split=args.split, color_by=args.color_by,
         perplexity=getattr(args, "perplexity", 5.0),
         n_neighbors=getattr(args, "n_neighbors", 15), min_dist=getattr(args, "min_dist", 0.1),
-        device=args.device,
+        device=args.device, w=getattr(args, "w", 50.0), axes=getattr(args, "axes", "variance"),
+        density=getattr(args, "density", True), max_iter=getattr(args, "max_iter", None),
+        verbose=not getattr(args, "quiet", False),
     )
     print(f"Figure: {result.figure_path}\nNumeric results: {result.data_path}")
 

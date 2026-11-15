@@ -24,7 +24,8 @@ def _output_path(latent_path, method, output):
     return path
 
 
-def create_projection(latent_path, method, *, output=None, n_sample=None, seed=42, split="all", color_by="none", perplexity=5.0, n_neighbors=15, min_dist=0.1, title=None, device="auto"):
+def create_projection(latent_path, method, *, output=None, n_sample=None, seed=42, split="all", color_by="none", perplexity=5.0, n_neighbors=15, min_dist=0.1, title=None, device="auto",
+                      w=50.0, axes="variance", density=True, max_iter=None, verbose=True):
     """Project selected latent rows and save visual and numeric outputs.
 
     Parameters
@@ -50,6 +51,10 @@ def create_projection(latent_path, method, *, output=None, n_sample=None, seed=4
         UMAP settings; ignored by other methods.
     title
         Optional figure title.
+    w, axes, density, max_iter, verbose
+        FloDR settings (distance-order weight, ``"variance"`` or ``"heat"`` initialization,
+        residual-density fit, number of training steps, progress bar); ignored by other
+        methods.
     device
         ``"auto"`` uses the GPU (cuML) for PCA, t-SNE and UMAP when available and falls back
         to scikit-learn / ``umap-learn`` on the CPU; ``"cuda"`` or ``"cuda:N"`` requires the
@@ -82,7 +87,9 @@ def create_projection(latent_path, method, *, output=None, n_sample=None, seed=4
     elif method == "umap":
         result = reducer.run_umap(path, n_neighbors=n_neighbors, min_dist=min_dist, seed=seed, **options)
     elif method == "flodr":
-        result = reducer.run_flodr(path, w=0.2, axes='variance', density=True, max_iter=None, seed=seed, device=None, verbose=True, **options)
+        result = reducer.run_flodr(
+            path, w=w, axes=axes, density=density, max_iter=max_iter, seed=seed, verbose=verbose, **options,
+        )
     else:
         raise ValueError("Projection method must be pca, tsne, umap, or flodr")
     print(f"Selected latent rows: {len(data.embeddings)}")

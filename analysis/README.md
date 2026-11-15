@@ -62,8 +62,13 @@ c2mci analysis pca latents.npz --out plots/pca.png --color-by split
 c2mci analysis tsne latents.npz --out plots/tsne.png --perplexity 30 --n-sample 500 --seed 42
 c2mci analysis umap latents.npz --out plots/umap.png --n-neighbors 15 --min-dist 0.1
 c2mci analysis flodr latents.npz --out plots/flodr.png
+c2mci analysis flodr latents.npz --w 20 --axes heat --max-iter 2000 --no-density --quiet
 c2mci analysis pca latents.npz --device cpu   # force scikit-learn instead of cuML
 ```
+
+FloDR options: `--w` (distance-order weight, default 50), `--axes variance|heat`, `--density/--no-density`
+(residual density fit, default on), `--max-iter` (training steps, default FloDR's own) and `--quiet`
+(hide the progress bar). They are saved in the numeric `.npz`.
 
 `--device` (`-dv`) works the same way for projections, `decay` and `export`, and is `auto`
 by default. For PCA, t-SNE and UMAP, `auto` uses the GPU through `cuml` when it and a CUDA

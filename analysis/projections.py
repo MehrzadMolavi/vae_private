@@ -252,7 +252,7 @@ class DimensionalityReducer:
         })
 
     def run_flodr(
-        self, save_path, *, w=2.0,
+        self, save_path, *, w=50.0,
         axes="variance", density=True, max_iter=None, seed=42,
         device=None, verbose=True, color_by="none", title=None,
     ):
@@ -263,14 +263,11 @@ class DimensionalityReducer:
         save_path
             Figure destination.
         w
-            Weight of the distance-order preservation term. Recorded in the NPZ sidecar;
-            note that the fit itself currently uses a fixed ``w=50.0``.
+            Weight of the distance-order preservation term; non-negative.
         axes
-            Initialization geometry: ``"variance"`` or ``"heat"``. Recorded in the sidecar;
-            the fit currently always uses ``"variance"``.
+            Initialization geometry: ``"variance"`` or ``"heat"``.
         density
-            Whether to fit the residual density. Recorded in the sidecar; the fit currently
-            always fits it.
+            Whether to fit the residual density.
         max_iter
             Number of training steps. Defaults to FloDR's internal default.
         seed
@@ -298,7 +295,7 @@ class DimensionalityReducer:
         if len(self.dataset.embeddings) < 3:
             raise ValueError("FloDR requires at least three latent rows")
 
-        points = FloDR(n_components=2, w=50.0, axes='variance', density=True,
+        points = FloDR(n_components=2, w=w, axes=axes, density=density,
                        max_iter=max_iter, random_state=seed, device=device, verbose=verbose,
                        advanced={"checkpoint": True}).fit_transform(self.dataset.embeddings)
         #"edge_batch": 100000,
