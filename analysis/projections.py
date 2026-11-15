@@ -109,11 +109,25 @@ class DimensionalityReducer:
             self._device = resolve_projection_device(self.requested_device)
         return self._device
 
-    def run_pca(self, save_path, *, color_by="none", title=None):
+    def run_pca(
+        self,
+        save_path,
+        *,
+        color_by="none",
+        title=None,
+        highlight_smiles=[
+            "c1ccc(cc1)CN1[C]N(c2ccccc12)Cc1ccccc1CN1[C]N(c2ccccc12)Cc1ccccc1",
+            "c1ccc(cc1)CN1[C]N(c2cc(OCCOCCOCCOC)c(OCCOCCOCCOC)cc12)Cc1ccc(cc1)CN1[C]N(c2cc(OCCOCCOCCOC)c(OCCOCCOCCOC)cc12)Cc1ccccc1",
+            "c1ccc(cc1)CN1[C]N(c2cc(OCCOCCOCCOC)c(OCCOCCOCCOC)cc12)c1cccc2cccc(c12)N1[C]N(c2cc(OCCOCCOCCOC)c(OCCOCCOCCOC)cc12)Cc1ccccc1",
+        ],
+        highlight_labels=[784, 79, 744],
+    ):
         """Run deterministic principal-component analysis.
 
         The first two principal components are saved.  A one-dimensional latent
         space is represented with a zero-valued second plotting coordinate.
+        ``highlight_smiles`` (one SMILES or a list) marks those molecules with a
+        red star; ``highlight_labels`` optionally writes a label beside each.
 
         Returns
         -------
@@ -135,11 +149,20 @@ class DimensionalityReducer:
         if points.shape[1] == 1:
             points = np.column_stack((points[:, 0], np.zeros(len(points))))
         return self._save(points, "pca", save_path, color_by, title, {
-            "device": self.device,
             "explained_variance_ratio": np.nan_to_num(reducer.explained_variance_ratio_),
         })
 
-    def run_tsne(self, save_path, *, perplexity=5.0, seed=42, color_by="none", title=None):
+    def run_tsne(
+        self,
+        save_path,
+        *,
+        perplexity=5.0,
+        seed=42,
+        color_by="none",
+        title=None,
+        highlight_smiles=None,
+        highlight_labels=None,
+    ):
         """Run seeded t-distributed stochastic neighbor embedding.
 
         Parameters
@@ -153,6 +176,9 @@ class DimensionalityReducer:
             Seed controlling the stochastic optimization.
         color_by, title
             Plot styling forwarded to :func:`save_projection_figure`.
+        highlight_smiles, highlight_labels
+            Optional SMILES (one or a list) to mark with a red star, and an
+            optional label for each, forwarded to :func:`save_projection_figure`.
 
         Returns
         -------
@@ -179,18 +205,25 @@ class DimensionalityReducer:
             init="pca" if self.dataset.embeddings.shape[1] >= 2 else "random",
             **extra,
         ).fit_transform(self.dataset.embeddings)
-        if hasattr(points, "get"):
-            points = points.get()
-        return self._save(points, "tsne", save_path, color_by, title, {
-            "perplexity": perplexity, "seed": seed, "device": self.device,
-        })
+        return self._save(points, "tsne", save_path, color_by, title, {"perplexity": perplexity, "seed": seed})
 
-
-    def run_umap(self, save_path, *, n_neighbors=15, min_dist=0.1, seed=42, color_by="none", title=None):
+    def run_umap(
+        self,
+        save_path,
+        *,
+        n_neighbors=15,
+        min_dist=0.1,
+        seed=42,
+        color_by="none",
+        title=None,
+        highlight_smiles=None,
+        highlight_labels=None,
+    ):
         """Run a seeded two-dimensional UMAP projection.
 
         ``n_neighbors`` is capped at ``n_rows - 1``.  ``min_dist`` must be in the
-        closed interval from zero to one.
+        closed interval from zero to one.  UMAP is imported lazily, so it is only a
+        runtime dependency when this method is selected.
 
         Returns
         -------
@@ -214,10 +247,8 @@ class DimensionalityReducer:
             n_components=2, n_neighbors=n_neighbors, min_dist=min_dist,
             random_state=seed, init="random",
         ).fit_transform(self.dataset.embeddings)
-        if hasattr(points, "get"):
-            points = points.get()
         return self._save(points, "umap", save_path, color_by, title, {
-            "n_neighbors": n_neighbors, "min_dist": min_dist, "seed": seed, "device": self.device,
+            "n_neighbors": n_neighbors, "min_dist": min_dist, "seed": seed,
         })
 
     def run_flodr(
@@ -282,7 +313,16 @@ class DimensionalityReducer:
         points = _matrix(points, "projected coordinates")
         if points.shape != (len(self.dataset.embeddings), 2):
             raise ValueError("Projection must produce two coordinates for each selected row")
-        save_projection_figure(points, method, path, self.dataset, color_by, title)
+        save_projection_figure(
+            points,
+            method,
+            path,
+            self.dataset,
+            color_by,
+            title,
+            highlight_smiles,
+            highlight_labels,
+        )
         data_path = path.with_suffix(".npz")
         np.savez_compressed(
             data_path, coordinates=points, method=np.asarray(method), color_by=np.asarray(color_by),
