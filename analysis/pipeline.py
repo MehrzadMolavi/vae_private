@@ -32,14 +32,14 @@ def create_projection(latent_path, method, *, output=None, n_sample=None, seed=4
     latent_path
         Input latent NPZ archive.
     method
-        ``"pca"``, ``"tsne"``, or ``"umap"``.
+        ``"pca"``, ``"tsne"``, ``"umap"``, or ``"flodr"``.
     output
         Optional figure path.  When omitted, ``<run name>_<method>.png`` is
         written in the same directory as the latent file.
     n_sample
         Optional maximum number of rows sampled after split filtering.
     seed
-        Sampling seed and, for t-SNE/UMAP, projection seed.
+        Sampling seed and, for t-SNE/UMAP/FloDR, projection seed.
     split
         Dataset split to analyze, or ``"all"``.
     color_by
@@ -55,6 +55,12 @@ def create_projection(latent_path, method, *, output=None, n_sample=None, seed=4
     -------
     analysis.projections.ProjectionResult
         Coordinates and paths to the saved figure and NPZ sidecar.
+
+    Raises
+    ------
+    ValueError
+        If ``method`` is not supported or the numeric NPZ path would overwrite the input
+        latent archive.
     """
     from analysis.projections import DimensionalityReducer
 
@@ -71,7 +77,7 @@ def create_projection(latent_path, method, *, output=None, n_sample=None, seed=4
     elif method == "flodr":
         result = reducer.run_flodr(path, w=0.2, axes='variance', density=True, max_iter=None, seed=seed, device=None, verbose=True, **options)
     else:
-        raise ValueError("Projection method must be pca, tsne, or umap")
+        raise ValueError("Projection method must be pca, tsne, umap, or flodr")
     print(f"Selected latent rows: {len(data.embeddings)}")
     return result
 

@@ -20,7 +20,8 @@ class DataSettings:
     Parameters
     ----------
     path : str, optional
-        Input or output filesystem path. Relative paths use the current working directory.
+        Path of the input representation NPZ file. Relative paths use the current working
+        directory.
         Default: ``'dataset.npz'``.
     format : str, optional
         Persisted representation format; the current loader supports token_indices_npz.
@@ -97,10 +98,10 @@ class TrainingSettings:
         Default: ``100``.
     lr_enc : float, optional
         Learning rate for encoder parameters.
-        Default: ``0.001``.
+        Default: ``0.0001``.
     lr_dec : float, optional
         Learning rate for decoder parameters.
-        Default: ``0.001``.
+        Default: ``0.0001``.
     kld_alpha : float, optional
         Target nonnegative weight multiplying the Gaussian KL-divergence term.
         Default: ``1.0``.
@@ -311,7 +312,7 @@ def _read_yaml(path):
     Parameters
     ----------
     path : str or pathlib.Path
-        Input or output filesystem path. Relative paths use the current working directory.
+        YAML file to read. Relative paths use the current working directory.
 
     Returns
     -------
@@ -417,18 +418,21 @@ def _positive_int(value, name, minimum=1):
 
 
 def load_config(path: str | Path | None = None) -> ExperimentSettings:
-    """Load the new implementation's YAML schema. Each call reads the file afresh.
+    """Load a training YAML file into experiment settings. Each call reads the file afresh.
 
     Parameters
     ----------
     path : str | Path | None, optional
-        Input or output filesystem path. Relative paths use the current working directory.
+        YAML training configuration to read. Relative paths use the current working
+        directory. None reads the packaged ``configs/autoencoder.yaml``.
         Default: ``None``.
 
     Returns
     -------
     ExperimentSettings
-        Freshly parsed settings in the simplified Python structure.
+        Freshly parsed settings. The ``def`` values of ``paths.path_model_save`` and
+        ``paths.path_latent_output`` are already resolved to ``./models/{run_name}.pt`` and
+        ``./latents/{run_name}.npz``; a null latent path stays None (no latent export).
 
     Raises
     ------
@@ -448,9 +452,10 @@ def load_config(path: str | Path | None = None) -> ExperimentSettings:
 
     Notes
     -----
-    Only the new implementation's canonical YAML schema is accepted. The file is read on
-    every call; no cache is kept. Paths use the current working directory. TensorBoard
-    directories and run labels are derived from the parsed settings.
+    Only the canonical YAML schema is accepted (sections: data, paths, runtime, autoencoder,
+    training). The file is read on every call; no cache is kept. Paths use the current
+    working directory. TensorBoard directories and run labels are derived from the parsed
+    settings.
     """
     raw = _read_yaml(path or PATH_CONFIG_DEFAULT)
     unknown = set(raw) - {"data", "paths", "runtime", "autoencoder", "training"}
@@ -539,7 +544,7 @@ def load_data_config(path: str | Path) -> DataWorkflowSettings:
     Parameters
     ----------
     path : str | Path
-        Input or output filesystem path. Relative paths use the current working directory.
+        Data-generation YAML file to read. Relative paths use the current working directory.
 
     Returns
     -------

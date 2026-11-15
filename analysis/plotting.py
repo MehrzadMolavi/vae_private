@@ -48,7 +48,7 @@ def save_projection_figure(points, method, path, dataset, color_by="none", title
     points
         Coordinates shaped ``(n_rows, 2)``.
     method
-        Projection identifier: ``"pca"``, ``"tsne"``, or ``"umap"``.
+        Projection identifier: ``"pca"``, ``"tsne"``, ``"umap"``, or ``"flodr"``.
     path
         Figure destination supported by :func:`figure_path`.
     dataset

@@ -70,6 +70,10 @@ def run_dim_sweep(
                     ``config.LATENT_DIM_SWEEP``.
     nhc_names     : optional molecule names for t-SNE / UMAP colouring.
     lambda_dict   : known SMILES -> lambda_max map. Defaults to ``NHC_WATER``.
+    device        : torch device used for training and decoding. Defaults to
+                    ``config.DEVICE``.
+    train_ratio   : fraction of molecules used for training (one fixed split is reused).
+    val_ratio     : fraction of molecules used for validation.
 
     Returns
     -------

@@ -90,7 +90,7 @@ class AutoencoderPipelineResult:
     path_model_save : str
         Destination model checkpoint path.
     path_latent_output : str | None
-        Destination or source latent NPZ file, depending on the operation.
+        Destination of the saved latent NPZ file, or None when latent export was skipped.
     run_name : str
         Label identifying a run in artifact names and metadata.
     num_samples : int
@@ -133,20 +133,31 @@ def train_autoencoder(
         reconstruction target and target tokens.
         Default: ``None``.
     path_latent_output : str | Path | None, optional
-        Optional path for saved latent embeddings. If omitted, the path is derived from the
-        run name.
+        Destination ``.npz`` path for the latent embeddings. The string ``'def'`` uses
+        ``latents/{run_name}.npz``. Only used when ``save_latents`` is True and must then be
+        a real path or ``'def'`` (the CLI passes ``settings.path_latent_output``). It must
+        end in ``.npz`` and differ from the checkpoint and source-data paths.
         Default: ``None``.
     save_latents : bool, optional
-        Whether to encode all samples and save latent embeddings.
+        Whether to encode all samples and save latent embeddings. The CLI sets this to False
+        when ``paths.path_latent_output`` is null.
         Default: ``True``.
     path_source_data : str | Path | None, optional
-        Optional source data path stored in latent-output metadata.
+        Optional source data path stored in the checkpoint and latent-output metadata, and
+        protected from being overwritten by the latent output.
         Default: ``None``.
 
     Returns
     -------
     AutoencoderPipelineResult
-        Training summary, trained model, history, and artifact paths.
+        Training summary, trained model, history, and artifact paths. The checkpoint is
+        written to ``settings.path_model_save``.
+
+    Raises
+    ------
+    ValueError
+        If the latent output does not end in ``.npz`` or would overwrite the checkpoint or
+        source data.
     """
     path_latent_resolved = str(
         path_latent_output if path_latent_output != 'def' else path_default_latent_output(settings.run_name)
@@ -326,6 +337,38 @@ def encode_latent_statistics(
 
     Encoder sampling does not alter the caller's RNG state. Model mode is restored even
     if inference fails. Deterministic architectures need not provide Gaussian parameters.
+
+    Parameters
+    ----------
+    model : BaseAutoencoder
+        Trained autoencoder model.
+    data : torch.Tensor
+        Token-index tensor with shape ``(size_b, size_s)``.
+    size_v : int
+        Vocabulary size, used by the default batch preparation.
+    device : str or torch.device
+        Torch device used for model inference.
+    batch_size : int
+        Number of rows to encode at a time; must be a positive integer.
+    batch_adapter : object, optional
+        Optional adapter used to prepare raw batches for the model.
+        Default: ``None``.
+    batch_config : Any | None, optional
+        Config object passed to ``batch_adapter``. None builds one from ``size_v`` and
+        ``device``.
+        Default: ``None``.
+
+    Returns
+    -------
+    dict[str, np.ndarray]
+        ``embeddings`` plus ``mu`` and ``log_var`` when the encoder provides them, each with
+        shape ``(size_b, size_z)``. An empty input returns only an empty ``embeddings``.
+
+    Raises
+    ------
+    ValueError
+        If ``batch_size`` is invalid or the encoder outputs are non-finite, not matrices, or
+        inconsistent across batches.
     """
     if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size < 1:
         raise ValueError("batch_size must be a positive integer")
@@ -379,7 +422,7 @@ def save_latent_outputs(
     Parameters
     ----------
     path : str | Path
-        Destination ``.npz`` path.
+        Destination ``.npz`` path; parent directories are created.
     embeddings : np.ndarray
         Latent embedding matrix.
     metadata : dict[str, np.ndarray] | None, optional
@@ -406,6 +449,12 @@ def save_latent_outputs(
     -------
     None
         Writes the compressed NPZ archive containing embeddings and available metadata.
+
+    Raises
+    ------
+    ValueError
+        If the path does not end in ``.npz``, the embeddings are not a finite nonempty
+        matrix, or metadata, statistics or split indices are malformed.
     """
     path = Path(path).expanduser()
     if path.suffix != ".npz":
@@ -540,7 +589,7 @@ def path_default_latent_output(run_name: str) -> Path:
 
 @dataclass(frozen=True)
 class _EncodingBatchConfig:
-    """Settings for _EncodingBatchConfig.
+    """Minimal batch-adapter configuration used when encoding without a training config.
 
     Parameters
     ----------
@@ -598,7 +647,7 @@ def _ensure_parent_dir(path: str | Path) -> None:
     Parameters
     ----------
     path : str | Path
-        Input or output filesystem path. Relative paths use the current working directory.
+        Destination file path. Relative paths use the current working directory.
 
     Returns
     -------
@@ -627,7 +676,7 @@ def _to_checkpoint_value(value: Any) -> Any:
     -----
     Dataclasses become dictionaries; Path and torch.device become strings; NumPy scalar
     values become Python scalars. Nested mappings, tuples, and lists are handled
-    recursively.
+    recursively. Mapping entries whose value is None are dropped.
     """
     if is_dataclass(value) and not isinstance(value, type):
         return _to_checkpoint_value(asdict(value))

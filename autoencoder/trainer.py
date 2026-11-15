@@ -70,6 +70,14 @@ class AutoencoderTrainingConfig:
         Repeat the warmup every this many epochs, holding the target after each ramp.
         None performs warmup only once. Must be at least kld_warmup_epochs.
         Default: ``None``.
+    eos_index : int | None, optional
+        Vocabulary index of the end-of-sequence token. When set, EOS positions are excluded
+        from token-quality scoring and molecule-level metrics become available.
+        Default: ``None``.
+    symbols : list[str] | None, optional
+        Ordered vocabulary symbols, used to decode sequences for molecule-level metrics
+        (requires ``eos_index``).
+        Default: ``None``.
     """
 
     size_s: int
@@ -100,8 +108,13 @@ class AutoencoderTrainingResult:
     model : BaseAutoencoder
         Composed autoencoder implementing the BaseAutoencoder interface.
     history : dict[str, list[float | int]], optional
-        Recorded epoch, loss, reporting epoch, training quality, and validation quality
-        series.
+        Recorded epoch, loss, KL weight, reporting epoch, training quality, and validation
+        quality series, plus per-term loss and reconstruction metrics when available.
+    best_epoch : int | None, optional
+        Reporting epoch with the best validation quality (the restored weights), or None if
+        no validation report was made.
+    best_valid_quality : float | None, optional
+        Validation quality at ``best_epoch``, or None if no validation report was made.
     """
 
     model: BaseAutoencoder
@@ -146,7 +159,8 @@ class AutoencoderTrainer:
 
     Notes
     -----
-    See the constructor and methods for initialization and operation contracts.
+    ``fit`` runs the epoch loop with periodic validation, best-weight restoration, early
+    stopping and TensorBoard logging; ``evaluate_quality`` scores reconstructions.
     """
 
     def __init__(
@@ -327,6 +341,10 @@ class AutoencoderTrainer:
         max_batches : int | None, optional
             Optional maximum number of evaluation batches; None evaluates the full loader.
             Default: ``None``.
+        sample : bool, optional
+            Reconstruct from a sampled latent (full forward pass) instead of the deterministic
+            posterior mean.
+            Default: ``False``.
 
         Returns
         -------
@@ -435,13 +453,13 @@ class AutoencoderTrainer:
             else
             self.batch_adapter(batch, self.config)
             )
-            # Use the posterior mean for evaluation; training still samples z.
+            # Decode from the encoder's stable embedding (the posterior mean for VAEs);
+            # mu/log_var stay in ``aux`` for the KL term.
             encoded = self.model.encode(model_input)
             output = AutoencoderOutput(
                 logits=self.model.decode(encoded.embedding, target_tokens=target_tokens),
                 z=encoded.embedding, embedding=encoded.embedding, aux=encoded.aux,
             )
-            #batch_x, output = self._run_model_on_batch(batch)
             self.last_loss_terms = {}
             loss = self.loss_fn(batch_x, output, epoch_config)
 

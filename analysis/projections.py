@@ -1,4 +1,4 @@
-"""PCA, t-SNE, and UMAP projections with reproducible numeric sidecars.
+"""PCA, t-SNE, UMAP, and FloDR projections with reproducible numeric sidecars.
 
 Each operation writes both a figure and an NPZ file.  The NPZ output contains the
 two-dimensional coordinates, effective algorithm parameters, and the source row
@@ -161,11 +161,14 @@ class DimensionalityReducer:
         save_path
             Figure destination.
         w
-            Weight of the distance-order preservation term.
+            Weight of the distance-order preservation term. Recorded in the NPZ sidecar;
+            note that the fit itself currently uses a fixed ``w=50.0``.
         axes
-            Initialization geometry: ``"variance"`` or ``"heat"``.
+            Initialization geometry: ``"variance"`` or ``"heat"``. Recorded in the sidecar;
+            the fit currently always uses ``"variance"``.
         density
-            Whether to fit the residual density.
+            Whether to fit the residual density. Recorded in the sidecar; the fit currently
+            always fits it.
         max_iter
             Number of training steps. Defaults to FloDR's internal default.
         seed

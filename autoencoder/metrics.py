@@ -103,6 +103,11 @@ def compute_recon_quality(
         One-hot encoded target batch with shape ``(size_b, size_s, size_v)``.
     logits : torch.Tensor
         Decoder output logits with shape ``(size_b, size_s, size_v)``.
+    eos_index : int | None, optional
+        Vocabulary index of the end-of-sequence token. When given, EOS target positions are
+        excluded from the score and a prediction only counts as correct if no EOS was
+        predicted earlier in the sequence.
+        Default: ``None``.
 
     Returns
     -------

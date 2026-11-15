@@ -168,7 +168,9 @@ def load_autoencoder_dataset(
     KeyError
         If no supported representation array is present.
     ValueError
-        If the representation array does not have shape ``(size_b, size_s)``.
+        If the data format is unsupported, the file has no samples, the representation array
+        does not have shape ``(size_b, size_s)``, token indices fall outside the vocabulary,
+        or the metadata, tokenizer or split indices are inconsistent.
     """
     # check that the data format is supported
     if data_format != "token_indices_npz":
@@ -264,14 +266,22 @@ def _read_token_indices(
     payload : numpy.lib.npyio.NpzFile
         Open NumPy NPZ archive containing representation arrays and optional metadata.
     representation_key : str | None
-        NPZ key containing the integer token matrix. Automatic discovery accepts
-        token_indices, representations, or data.
+        NPZ key containing the integer token matrix. None or ``"auto"`` (or a missing
+        ``"token_indices"``) falls back to discovery of token_indices, representations, or
+        data.
 
     Returns
     -------
     numpy.ndarray
-        Selected two-dimensional token array; integer conversion occurs when creating the
-        tensor.
+        Selected two-dimensional integer token array.
+
+    Raises
+    ------
+    KeyError
+        If an explicitly named key (other than ``"token_indices"``) is absent, or no
+        supported key is found.
+    ValueError
+        If the selected array is not a two-dimensional integer matrix.
     """
     if representation_key and representation_key != "auto":
         if representation_key in payload.files:
@@ -291,20 +301,25 @@ def _validate_token_indices(
     token_indices: np.ndarray,
     key: str = "representation_key",
 ) -> np.ndarray:
-    """Require a two-dimensional representation array.
+    """Require a two-dimensional integer representation array.
 
     Parameters
     ----------
     token_indices : np.ndarray
-        Integer representation matrix with shape (samples, sequence length).
+        Representation matrix with shape (samples, sequence length).
     key : str, optional
-        Name of the scalar or array to read from the NPZ archive.
+        Array name used in the error message.
         Default: ``'representation_key'``.
 
     Returns
     -------
     numpy.ndarray
-        The input array after checking its two-dimensional shape.
+        The input array after checking its shape and integer dtype.
+
+    Raises
+    ------
+    ValueError
+        If the array is not two-dimensional or does not have an integer dtype.
     """
     if token_indices.ndim != 2:
         raise ValueError(
@@ -326,7 +341,7 @@ def _read_metadata(payload) -> dict[str, np.ndarray]:
     Returns
     -------
     dict[str, numpy.ndarray]
-        Available smiles, selfies, and names arrays, without reordering.
+        Available smiles, selfies, names, and molecule_ids arrays, without reordering.
     """
     metadata = {}
     for key in ("smiles", "selfies", "names", "molecule_ids"):
@@ -496,6 +511,13 @@ def _read_or_create_splits(
     Saved splits are used when all three split arrays exist and source is not create.
     Otherwise a seeded NumPy permutation is partitioned. Very small input datasets can leave
     the test split empty.
+
+    Raises
+    ------
+    KeyError
+        If ``source`` is ``"file"`` but the saved split arrays are missing.
+    ValueError
+        If ``source`` is not one of file, create, or file_or_create.
     """
     split_keys = ("train_indices", "valid_indices", "test_indices")
     split_exists = all(key in payload.files for key in split_keys)

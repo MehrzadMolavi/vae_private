@@ -794,7 +794,11 @@ def plot_tanimoto_decay_multi(
     curves : mapping or iterable of (latent_dim, mean_sim) pairs. ``mean_sim``
         is the per-step curve from :func:`compute_tanimoto_decay`; None entries
         (dimensions that produced no valid curve) are skipped.
-    y_range : (low, high) limits for the y-axis, fixed to 0-1 by default.
+    title : figure title.
+    save_path : optional image path; parent directories are created. The figure is
+        always shown as well.
+    y_range : (low, high) limits for the y-axis, fixed to 0-1 by default; None
+        leaves the axis automatic.
 
     Curves are drawn sorted by latent dimension with distinct colours and a
     "latent dim" legend, matching the axes of the single-model plot.

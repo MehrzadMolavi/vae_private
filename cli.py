@@ -12,7 +12,10 @@ def build_parser():
     Returns
     -------
     argparse.ArgumentParser
-        Parser with the model-listing and NHC workflow commands.
+        Parser with three sub-commands: ``data`` (generate the NHC representation NPZ from a
+        YAML), ``train`` (train from a YAML, write slurm files with ``-j`` or list models with
+        ``-l``) and ``analysis`` (``pca``, ``tsne``, ``umap``, ``flodr``, ``decay`` and
+        ``export`` on saved latents).
     """
     parser = argparse.ArgumentParser(description="C2MCI workflows", formatter_class=argparse.RawTextHelpFormatter)
     ## the main command
@@ -70,7 +73,7 @@ def build_parser():
 
 
 def main(argv=None):
-    """Execute a project workflow from command-line arguments.
+    """Parse the command line and run the selected workflow.
 
     Parameters
     ----------
@@ -81,8 +84,8 @@ def main(argv=None):
     Returns
     -------
     int
-        Zero after successful completion. Argument or configuration errors exit with status
-        2.
+        Zero after successful completion. Argument errors and missing optional dependencies
+        exit with status 2 through argparse; other exceptions from the workflow propagate.
     """
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -94,12 +97,12 @@ def main(argv=None):
 
 
 def _list_models(args):
-    """Print the registered autoencoder architecture names.
+    """Print the registered autoencoder architecture names, one per line.
 
     Parameters
     ----------
     args : argparse.Namespace
-        Parsed argparse namespace containing the options for this workflow.
+        Parsed arguments; not used, accepted so it can be called like a handler.
 
     Returns
     -------
@@ -112,17 +115,22 @@ def _list_models(args):
 
 
 def _train(args):
-    """Load representations and run the configured training pipeline.
+    """Run the ``train`` command: train, write slurm files, or list models.
 
     Parameters
     ----------
     args : argparse.Namespace
-        Parsed argparse namespace containing the options for this workflow.
+        Parsed arguments with ``config`` (training YAML), ``job`` (write a slurm script
+        instead of training) and ``list_models`` (print the registered architectures).
 
     Returns
     -------
     None
-        Training artifacts are written by the autoencoder pipeline.
+        With ``--list-models`` the architecture names are printed and nothing else happens.
+        With ``--job`` ``{run_name}_train.sh`` is written to the working directory from
+        ``templates/default_slurm.sh``. Otherwise the dataset at ``data.path`` is loaded,
+        the model is trained, the checkpoint is saved to ``paths.path_model_save`` and the
+        latents to ``paths.path_latent_output`` (skipped when it is null).
     """
     from autoencoder.pipeline import train_autoencoder
     from config import load_config
@@ -173,17 +181,19 @@ def _train(args):
 
 
 def _generate(args):
-    """Generate NHC representations from parsed command-line options.
+    """Run the ``data`` command: generate the NHC representation archive.
 
     Parameters
     ----------
     args : argparse.Namespace
-        Parsed argparse namespace containing the options for this workflow.
+        Parsed arguments with ``config`` (data-generation YAML) and ``skip_roundtrip_check``
+        (disable the SELFIES round-trip validation).
 
     Returns
     -------
     None
-        The representation archive is written and its location printed.
+        The representation archive is written to ``paths.path_output`` and the output path
+        and molecule counts are printed.
     """
     from datasets.db_nhc.pipeline import generate_nhc_ligand_representations
 
@@ -196,6 +206,21 @@ def _generate(args):
 
 
 def _analysis_projection(args):
+    """Run ``analysis pca|tsne|umap|flodr`` and print the output locations.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed arguments with ``latent_space``, ``analysis_method``, ``out`` (None writes
+        ``<latent stem>_<method>.png`` beside the latent file), ``n_sample``, ``seed``,
+        ``split``, ``color_by`` and the method-specific ``perplexity``, ``n_neighbors`` and
+        ``min_dist``.
+
+    Returns
+    -------
+    None
+        The figure and its companion numeric NPZ are written; their paths are printed.
+    """
     from analysis.pipeline import create_projection
 
     result = create_projection(
@@ -208,10 +233,25 @@ def _analysis_projection(args):
 
 
 def _analysis_decay(args):
+    """Run ``analysis decay`` and print the output locations.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed arguments with ``latent_space``, ``model``, ``out`` (None writes
+        ``<latent stem>_decay.png`` beside the latent file), the row-selection options
+        (``n_sample``, ``seed``, ``split``) and the decay options (``device``, ``n_pairs``,
+        ``n_steps``, ``similarity``, ``batch_size``, ``fp_radius``, ``fp_bits``).
+
+    Returns
+    -------
+    None
+        The decay figure and its numeric NPZ are written; their paths are printed.
+    """
     from analysis.pipeline import create_decay
 
     figure, data = create_decay(
-        args.latent, args.model, output=args.out, n_sample=args.n_sample, seed=args.seed,
+        args.latent_space, args.model, output=args.out, n_sample=args.n_sample, seed=args.seed,
         split=args.split, device=args.device, n_pairs=args.n_pairs, n_steps=args.n_steps,
         similarity=args.similarity, batch_size=args.batch_size,
         fp_radius=args.fp_radius, fp_bits=args.fp_bits,
@@ -220,6 +260,19 @@ def _analysis_decay(args):
 
 
 def _analysis_export(args):
+    """Run ``analysis export``: encode a dataset with an existing checkpoint.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed arguments with ``model`` (checkpoint), ``data`` (token-index NPZ), ``out``
+        (destination latent NPZ), ``batch_size`` and ``device``.
+
+    Returns
+    -------
+    None
+        The latent archive is written to ``out``.
+    """
     from analysis.pipeline import export_latents
 
     export_latents(args.model, args.data, args.out, device=args.device, batch_size=args.batch_size)

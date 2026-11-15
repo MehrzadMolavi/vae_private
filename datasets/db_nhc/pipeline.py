@@ -1,4 +1,4 @@
-"""Dataset-specific operations used by the existing root CLI."""
+"""Dataset-specific operations used by the root CLI ``data`` command."""
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -9,7 +9,7 @@ import numpy as np
 
 @dataclass(frozen=True)
 class NHCRepresentationResult:
-    """Settings for NHCRepresentationResult.
+    """Summary of a generated NHC representation archive.
 
     Parameters
     ----------
@@ -44,22 +44,13 @@ def generate_nhc_ligand_representations(
     Parameters
     ----------
     path_config : str or pathlib.Path
-        YAML configuration file for the NHC data workflow.
-    path_output : str or pathlib.Path or None, optional
-        Destination compressed representation NPZ file.
-        Default: ``None``.
-    path_xyz_dir : str or pathlib.Path or None, optional
-        Root for the original category folders, or None to suppress folder creation. The
-        generator does not write XYZ coordinates.
-        Default: ``None``.
-    create_xyz_dir : bool, optional
-        Whether to allow creation of the original category folders.
-        Default: ``True``.
-    cores : int or None, optional
-        Positive number of worker processes, overriding the YAML value when supplied.
-        Default: ``None``.
+        YAML configuration file for the NHC data workflow (see ``configs/data.yaml``). The
+        output path (``paths.path_output``), optional xyz folder root
+        (``paths.path_xyz_dir``), worker count (``runtime.num_cores``), seed and split
+        ratios all come from this file.
     validate_roundtrip : bool or None, optional
-        Whether to check that token decoding reproduces up to 100 input SELFIES strings.
+        Overrides ``validation.roundtrip`` from the YAML: whether to check that token
+        decoding reproduces up to 100 input SELFIES strings. None uses the YAML value.
         Default: ``None``.
 
     Returns
@@ -71,7 +62,8 @@ def generate_nhc_ligand_representations(
     ------
     ValueError
         If the worker count, output extension, record lengths, sample count, or tokenizer
-        round-trip is invalid.
+        round-trip is invalid. When ``runtime.num_cores`` is null, the worker count falls
+        back to ``SLURM_CPUS_PER_TASK`` or 4.
     OSError
         If the input configuration or output destination cannot be accessed.
 
@@ -80,8 +72,8 @@ def generate_nhc_ligand_representations(
     The existing bidentate-only enumeration is used. Failed SELFIES conversions are
     discarded with their names. Canonical molecule identities remove duplicates before
     splitting; the first original SMILES and SELFIES are preserved for each molecule.
-    All three generated splits are nonempty. XYZ options create category folders only, not
-    coordinate files.
+    All three generated splits are nonempty. ``paths.path_xyz_dir`` (null by default) only
+    creates category folders, not coordinate files.
     """
     from config import load_data_config
     from .data import generate_nhc_smiles, smiles_to_selfies_list
