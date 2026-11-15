@@ -39,7 +39,7 @@ Existing checkpoints can be upgraded by exporting statistics from their
 representation archive. This performs inference only:
 
 ```bash
-c2mci analysis export --model model.pt --data representations.npz --out latents.npz
+c2mci analysis export model.pt representations.npz latents.npz
 ```
 
 ### Scoring a pre-trained model
@@ -116,8 +116,8 @@ to support small datasets without a spectral-initialization size failure.
 ## Similarity decay
 
 ```bash
-c2mci analysis decay latents.npz --model model.pt --out plots/decay.png --n-pairs 50 --n-steps 11 --seed 42
-c2mci analysis decay latents.npz --model model.pt --similarity morgan --fp-radius 2 --fp-bits 2048
+c2mci analysis decay latents.npz model.pt --out plots/decay.png --n-pairs 50 --n-steps 11 --seed 42
+c2mci analysis decay latents.npz model.pt --similarity morgan --fp-radius 2 --fp-bits 2048
 ```
 
 Each sampled pair has distinct source row IDs. Pairs can repeat across draws. At each evenly spaced fraction from zero to one, the

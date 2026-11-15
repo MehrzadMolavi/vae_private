@@ -189,7 +189,7 @@ c2mci analysis pca latents/<run_name>.npz
 c2mci analysis tsne latents/<run_name>.npz --n-sample 500 --perplexity 30 --seed 42
 c2mci analysis umap latents/<run_name>.npz --n-neighbors 15 --min-dist 0.1
 c2mci analysis flodr latents/<run_name>.npz
-c2mci analysis decay latents/<run_name>.npz --model models/<run_name>.pt --n-pairs 50 --n-steps 11
+c2mci analysis decay latents/<run_name>.npz models/<run_name>.pt --n-pairs 50 --n-steps 11
 ```
 
 Without `--out` the figure is written next to the latent file as
@@ -206,7 +206,7 @@ fingerprint mismatch is rejected before decoding.
 Existing checkpoints can produce the richer latent archive without retraining:
 
 ```bash
-c2mci analysis export --model models/<run_name>.pt --data data/nhc_ligand_representations.npz --out latents/analysis_latents.npz
+c2mci analysis export models/<run_name>.pt data/nhc_ligand_representations.npz latents/analysis_latents.npz
 c2mci analysis evaluate models/<run_name>.pt data/nhc_ligand_representations.npz   # test-set metrics
 ```
 
