@@ -1,17 +1,29 @@
-dataset: nhc
-run_name: nhc_representations
+dataset: nhc # only nhc is supported (default: nhc)
+run_name: nhc_representations # label for this data run (default: nhc_seed{seed})
 
+# ---- Output -----------------------------------------------------------------------------
 paths:
-  path_output: ./practice/representations/nhc_ligand_representations.npz
-  path_xyz_dir: ./practice/xyz/
+  path_output: nhc_ligand_representations.npz # representation file to write; default: ./data/nhc_ligand_representations.npz
+  path_xyz_dir: null # set to a directory (e.g. ./xyz/) to create the xyz category folders; null (the default) creates none
 
+# ---- Runtime ----------------------------------------------------------------------------
 runtime:
-  seed: 42
-  num_cores: 16
+  seed: 42 # seed for the train/valid/test split (default: 42)
+  num_cores: 16 # parallel workers used to generate molecules (default: null, which uses
+                  # $SLURM_CPUS_PER_TASK if set, else 4)
 
+# ---- Split ------------------------------------------------------------------------------
 split:
-  train_ratio: 0.8
-  valid_ratio: 0.1
+  train_ratio: 0.8 # fraction of molecules for training (default: 0.8)
+  valid_ratio: 0.1 # fraction for validation; the remainder becomes the test set (default: 0.1)
 
+# ---- Checks -----------------------------------------------------------------------------
 validation:
-  roundtrip: true
+  roundtrip: true # check that decoding tokens reproduces the SELFIES (--skip-roundtrip-check turns it off) (default: true)
+
+# ---- Ligands ----------------------------------------------------------------------------
+ligands:
+  path: null # fragment library YAML; null uses the built-in configs/ligands.yaml (default: null)
+  templates: [bidentate] # which templates of the library to generate, e.g. [bidentate, WBLB] (default: [bidentate])
+                         # available in the built-in library: monodentate, bidentate, WW, WLW,
+                         # WBL, WBLB, BLB

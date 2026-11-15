@@ -1,14 +1,3 @@
-# Fragment library and assembly templates for the NHC ligand dataset.
-#
-# fragments: one entry per role. Every item is [SMILES, human-readable name]. ``tag`` is the
-#   letter used in generated molecule names. A role with ``mirror: true`` holds right-hand
-#   fragments: the ``[*]`` in their SMILES marks the atom that connects to the rest of the
-#   ligand, and the string is rewritten to start from that atom before it is appended.
-# templates: ordered lists of roles that are concatenated, taking every combination of
-#   fragments. ``name`` is the name prefix, ``folder`` the xyz category folder, and
-#   ``symmetry_tag: true`` appends sym/asym to the prefix depending on whether the two
-#   backbone slots hold the same backbone. data.yaml chooses which templates are generated.
-
 fragments:
   # wingtips: connect on the left-hand side atom
   wingtip:

@@ -1,12 +1,13 @@
+# Placeholder config for the Bayesian optimisation workflow (not yet wired into `c2mci`).
 workflow: bopt
 
 data:
-  path_latent_input: ./practice/latent/latent_run_name.npz
+  path_latent_input: ./latents/run_name.npz # latent file written by `c2mci train`; replace run_name
 
 runtime:
-  seed: 42
-  device: auto
+  seed: 42 # random seed
+  device: auto # auto picks CUDA, then MPS, then CPU
 
 bopt:
-  n_iter: 5
-  xi: 0.01
+  n_iter: 5 # number of optimisation iterations
+  xi: 0.01 # exploration/exploitation trade-off of the acquisition function (larger explores more)

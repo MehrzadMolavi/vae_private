@@ -1,35 +1,46 @@
+# ---- Input data -------------------------------------------------------------------------
 data:
-  path: nhc_ligand_representations.npz # path to the data file, output of c2mci data. default is dataset.npz
-  format: token_indices_npz
-  representation_key: token_indices
+  path: nhc_ligand_representations.npz # representation file written by `c2mci data` (default: dataset.npz)
+  format: token_indices_npz # file format; the only supported value (default: token_indices_npz)
+  representation_key: token_indices # name of the token matrix inside the .npz (default: token_indices)
   split:
-    source: file_or_create
-    train_ratio: 0.8
-    valid_ratio: 0.1
+    source: file_or_create # (default: file_or_create)
+                           # file: use the splits saved in the .npz; create: make new random
+                           # splits; file_or_create: use saved splits if present, else create
+    train_ratio: 0.8 # fraction of molecules used for training, when splits are created (default: 0.8)
+    valid_ratio: 0.1 # fraction used for validation; the remainder becomes the test set (default: 0.1)
   preprocessing:
-    batch_adapter: token_index_batch_to_flat_one_hot
+    batch_adapter: token_index_batch_to_flat_one_hot # how token indices become model input (default: the same)
+                                                     # (flat one-hot vectors for the MLP encoder)
 
+# ---- Output files -----------------------------------------------------------------------
 paths:
-  path_model_save: ./practice/autoencoder_model.pt
+  path_model_save: def # trained model (default: def, which uses ./models/{run_name}.pt)
+  path_latent_output: def # latent vectors (default: def, which uses ./latents/{run_name}.npz; null skips export)
+  # {run_name} is built from the model and settings below, e.g.
+  # mlp_encoder_gru_decoder_vae_ld16_ep100_bs256_kld1_lr0.0001
 
+# ---- Runtime ----------------------------------------------------------------------------
 runtime:
-  seed: 42
-  device: auto
+  seed: 42 # random seed for splits, initialisation and shuffling (default: 42)
+  device: auto # auto picks CUDA, then MPS, then CPU; or give e.g. cpu, cuda, cuda:1 (default: auto)
 
+# ---- Model ------------------------------------------------------------------------------
 autoencoder:
-  model: mlp_encoder_gru_decoder_vae
+  model: mlp_encoder_gru_decoder_vae # architecture: MLP encoder, GRU decoder, VAE (default: mlp_encoder_gru_decoder_vae)
   params:
-    size_z: 16
-    layers: [256, 128, 64]
-    activation: relu
-    num_layers: 1
-    hidden_size: 128
+    size_z: 16 # latent space dimensions (default: 16)
+    layers: [256, 128, 64] # encoder hidden layer widths, in order (default: [256, 128, 64])
+    activation: relu # encoder activation: relu, leaky_relu, elu, gelu, silu or tanh (default: relu)
+    num_layers: 1 # number of stacked GRU decoder layers (default: 1)
+    hidden_size: 128 # hidden size of each GRU decoder layer (default: 128)
 
+# ---- Training ---------------------------------------------------------------------------
 training:
-  batch_size: 256
-  num_epochs: 100
-  lr_enc: 0.0001
-  lr_dec: 0.0001
-  kld_alpha: 1.0
-  kld_warmup_epochs: 0  # Set e.g. 20 to ramp from zero to kld_alpha.
-  kld_cycle_epochs: null  # Set e.g. 50 to repeat the ramp every 50 epochs.
+  batch_size: 256 # molecules per optimisation step (default: 256)
+  num_epochs: 100 # passes over the training set (default: 100)
+  lr_enc: 0.0001 # learning rate of the encoder (default: 0.0001)
+  lr_dec: 0.0001 # learning rate of the decoder (default: 0.0001)
+  kld_alpha: 1.0 # the multiplier of the KL term. this will be the target value in case of warmup (default: 1.0)
+  kld_warmup_epochs: 0 # when 10, 10 epochs to ramp from zero to kld_alpha. 0 disables the ramp (default: 0)
+  kld_cycle_epochs: null # when 10, repeat the ramp every 10 epochs. set to null to turn off cycling (default: null)
