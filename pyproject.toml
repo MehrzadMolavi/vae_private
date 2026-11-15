@@ -13,7 +13,7 @@ dependencies = ["numpy>=1.24", "torch>=2.2", "PyYAML>=6", "tensorboard"]
 [project.optional-dependencies]
 chem = ["selfies>=2.1", "rdkit", "joblib"]
 plots = ["matplotlib", "scikit-learn"]
-analysis = ["matplotlib", "scikit-learn", "umap-learn", "selfies>=2.1", "rdkit"]
+analysis = ["matplotlib", "scikit-learn", "umap-learn", "selfies>=2.1", "rdkit", "flodr"]
 test = ["pytest>=7"]
 
 [project.scripts]
@@ -21,7 +21,7 @@ cli = "cli:main"
 c2mci = "cli:main"
 
 [tool.setuptools]
-py-modules = ["cli", "config", "ligands", "preprocessing"]
+py-modules = ["cli", "config", "ligands", "preprocessing", "sweep"]
 
 [tool.setuptools.packages.find]
 where = ["."]
