@@ -316,8 +316,9 @@ and result type are different; it is not called by `c2mci train`.
 flowchart TD
     DSTART(["load_data_config(path)"])
     DREAD[["_read_yaml(path)<br/>Expand ~; UTF-8; safe_load<br/>Require root dict with string keys"]]
-    DROOT{"Only dataset, run_name, paths,<br/>runtime, split, validation sections?"}
+    DROOT{"Only dataset, run_name, paths, ligands,<br/>runtime, split, validation sections?"}
     DPATH["Pop paths mapping<br/>Allowed: path_output, path_xyz_dir"]
+    DLIG["Pop ligands mapping<br/>Allowed: path, templates"]
     DRUNTIME["Pop runtime mapping<br/>Allowed: seed, num_cores"]
     DSPLIT["Pop split mapping<br/>Allowed: source, train_ratio, valid_ratio"]
     DSOURCE{"Pop split.source<br/>Default create; value equals create?"}
@@ -332,7 +333,7 @@ flowchart TD
     DRETURN(["Return DataWorkflowSettings<br/>Generation pipeline consumes this later"])
     DERR(["Propagate OSError / yaml.YAMLError<br/>or raise ValueError for invalid settings"])
     DSTART --> DREAD --> DROOT
-    DROOT -->|Yes| DPATH --> DRUNTIME --> DSPLIT --> DSOURCE
+    DROOT -->|Yes| DPATH --> DLIG --> DRUNTIME --> DSPLIT --> DSOURCE
     DSOURCE -->|Yes| DVALIDATION --> DNAME --> DSETTINGS --> DDATASET
     DDATASET -->|Yes| DRATIOS
     DRATIOS -->|Yes| DSEED
@@ -361,6 +362,8 @@ flowchart TD
 | `paths.path_output` | `path_output` | `./data/nhc_ligand_representations.npz` |
 | `paths.path_xyz_dir` | `path_xyz_dir` | `None` (no xyz folders) |
 | `paths.path_latent_output` | `settings.path_latent_output` | `def` (derived `latents/{run_name}.npz`); YAML `null` skips latent export |
+| `ligands.path` | `path_ligands` | `None` (built-in `configs/ligands.yaml`) |
+| `ligands.templates` | `ligand_templates` | `["bidentate"]` (non-empty list of template keys) |
 | `runtime.seed` | `seed` | `42` |
 | `runtime.num_cores` | `num_cores` | `None` |
 | `split.source` | No stored field; popped and checked | `create` is the only accepted value |
