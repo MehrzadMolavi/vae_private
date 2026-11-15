@@ -27,6 +27,17 @@ def _matrix(value, name):
     return value
 
 
+def _standard_smiles(smiles):
+    """Return RDKit's standard (canonical) SMILES, or ``None`` if RDKit cannot read it.
+
+    Stereochemistry is kept, so stereoisomers stay different molecules.
+    """
+    from rdkit import Chem
+
+    molecule = Chem.MolFromSmiles(smiles)
+    return Chem.MolToSmiles(molecule) if molecule is not None else None
+
+
 def _text(payload, name):
     """Read an optional scalar string from an open NumPy archive."""
     if name not in payload:
@@ -142,7 +153,7 @@ class LatentDataset:
                 tokenizer=tokenizer,
             )
 
-    def select(self, n_sample: int | None = None, seed: int = 42, split: str = "all"):
+    def select(self, n_sample: int | None = None, seed: int = 42, split: str = "all", keep_smiles=None):
         """Return a reproducible row-aligned subset.
 
         Parameters
@@ -154,6 +165,13 @@ class LatentDataset:
         split
             ``"all"``, ``"train"``, ``"valid"``, or ``"test"``.  Split filtering
             happens before sampling.
+        keep_smiles
+            Optional SMILES string or list of SMILES that must survive sampling.
+            Matching rows inside the chosen split are always kept and count
+            toward ``n_sample``; the rest are filled at random.  Matching uses
+            RDKit's standard form, which takes about 1.5 minutes for 750k rows.
+            Molecules that are unreadable or not in the split are simply not
+            kept (the projection plot warns about them).
 
         Returns
         -------
@@ -175,7 +193,10 @@ class LatentDataset:
         if not len(indices):
             raise ValueError(f"No latent rows are available for split {split!r}")
         if n_sample is not None and n_sample < len(indices):
-            indices = np.sort(np.random.default_rng(seed).choice(indices, n_sample, replace=False))
+            keep = self._rows_with_smiles(keep_smiles, indices) if keep_smiles is not None else np.array([], dtype=int)
+            rest = np.setdiff1d(indices, keep)
+            chosen = np.random.default_rng(seed).choice(rest, max(n_sample - len(keep), 0), replace=False)
+            indices = np.sort(np.concatenate([keep, chosen]))
         return LatentDataset(
             self.embeddings[indices], self.row_indices[indices],
             {key: values[indices] for key, values in self.metadata.items()},
@@ -184,6 +205,23 @@ class LatentDataset:
             model_fingerprint=self.model_fingerprint, run_name=self.run_name,
             tokenizer=dict(self.tokenizer),
         )
+
+    def _rows_with_smiles(self, smiles, indices):
+        """Return the rows in *indices* whose molecule matches one of *smiles*.
+
+        Both sides are compared in RDKit's standard form.  Unreadable SMILES are
+        ignored here; the projection plot warns about them later.
+        """
+        from rdkit.rdBase import BlockLogs
+
+        if "smiles" not in self.metadata:
+            raise ValueError("Keeping molecules requires SMILES in the latent archive; use 'analysis export'")
+        if isinstance(smiles, str):
+            smiles = [smiles]
+        with BlockLogs():  # hide RDKit messages for unreadable SMILES
+            targets = {_standard_smiles(s) for s in smiles} - {None}
+            rows = [i for i in indices if _standard_smiles(self.metadata["smiles"][i]) in targets]
+        return np.array(rows, dtype=int)
 
     def row_metadata(self):
         """Return provenance arrays suitable for an analysis result NPZ sidecar.
