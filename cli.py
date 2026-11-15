@@ -30,6 +30,21 @@ def build_parser():
     train.add_argument("config", help="Path to the training configuration file")
     train.add_argument("-j", "--job", help="Make slurm files for a single job.", action="store_true")
     train.add_argument("-l", "--list-models", help="List the registered autoencoder architectures", action="store_true")
+    train.add_argument("--sweep", action="store_true",
+                       help="Generate one config per parameter combination instead of training.\n"
+                            "Requires -s and/or -c; add -j to also write a slurm script for each.")
+    train.add_argument("-s", "--set", action="append", default=[], metavar="KEY=V1,V2",
+                       help="(--sweep) Sweep a dotted YAML KEY over comma-separated values; repeat for more keys.\n"
+                            "All combinations of all -s options are generated.")
+    train.add_argument("-c", "--case", action="append", default=[], metavar="K=V,K=V",
+                       help="(--sweep) One explicit combination of overrides; repeat for more cases.\n"
+                            "Combined with every -s combination when both are given.")
+    train.add_argument("-f", "--fixed", action="append", default=[], metavar="KEY=V",
+                       help="(--sweep) Override applied to every generated config.")
+    train.add_argument("-o", "--output-dir", default="configs",
+                       help="(--sweep) Directory for the generated YAML files. Default: configs")
+    train.add_argument("-n", "--dry-run", action="store_true",
+                       help="(--sweep) Validate and list the configs without writing")
     train.set_defaults(handler=_train)
     ## the third sub_command, analysis
     analysis = commands.add_parser("analysis", help="Analyze saved latent spaces without retraining")
@@ -114,20 +129,84 @@ def _list_models(args):
     print("\n".join(available_autoencoder_models()))
 
 
+def _write_slurm_file(path_config, name, directory="."):
+    """Write ``{name}_train.sh`` from ``templates/default_slurm.sh`` for one training config.
+
+    Parameters
+    ----------
+    path_config : str or pathlib.Path
+        Training YAML the job runs with ``c2mci train``.
+    name : str
+        Job name; also the script's file stem.
+    directory : str or pathlib.Path, optional
+        Directory in which the script is written.
+        Default: ``'.'``.
+
+    Returns
+    -------
+    pathlib.Path
+        Path of the written script.
+    """
+    template_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "templates", "default_slurm.sh")
+    with open(template_path, "r") as f:
+        template = f.read()
+    out = os.path.join(directory, f"{name}_train.sh")
+    print(f"WRITE SLURM FILE: {out}")
+    with open(out, "w") as slurm_out:
+        slurm_out.write(template.format(train_config=path_config, name=name))
+    return out
+
+
+def _sweep(args):
+    """Run ``train --sweep``: generate many training configs from one base YAML.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed ``train`` arguments with ``config`` (base YAML), ``set`` (grid axes), ``case``
+        (explicit combinations), ``fixed`` (overrides applied to all), ``output_dir``, ``job``
+        and ``dry_run``. At least one of ``set`` and ``case`` is required.
+
+    Returns
+    -------
+    None
+        One YAML per variant is written to ``output_dir`` (and, with ``--job``, one slurm
+        script per YAML in the working directory); the names are printed.
+    """
+    from sweep import generate_configs
+
+    if not (args.set or args.case):
+        raise SystemExit("sweep error: --sweep requires at least one -s/--set or -c/--case")
+    try:
+        results = generate_configs(
+            args.config, output_dir=args.output_dir, grid=args.set, cases=args.case,
+            fixed=args.fixed, dry_run=args.dry_run,
+        )
+    except ValueError as exc:
+        raise SystemExit(f"sweep error: {exc}")
+    for name, path, overrides in results:
+        print(f"{'Would generate' if args.dry_run else 'Generated'}: {path}  {overrides}")
+        if args.job and not args.dry_run:
+            _write_slurm_file(path, name)
+    print(f"{len(results)} config(s)")
+
+
 def _train(args):
-    """Run the ``train`` command: train, write slurm files, or list models.
+    """Run the ``train`` command: train, write slurm files, list models, or sweep configs.
 
     Parameters
     ----------
     args : argparse.Namespace
         Parsed arguments with ``config`` (training YAML), ``job`` (write a slurm script
-        instead of training) and ``list_models`` (print the registered architectures).
+        instead of training), ``list_models`` (print the registered architectures) and
+        ``sweep`` with its options (see :func:`_sweep`).
 
     Returns
     -------
     None
-        With ``--list-models`` the architecture names are printed and nothing else happens.
-        With ``--job`` ``{run_name}_train.sh`` is written to the working directory from
+        With ``--sweep`` one config (and, with ``--job``, one slurm script) is written per
+        parameter combination and nothing is trained. With ``--list-models`` the
+        architecture names are printed and nothing else happens. With ``--job`` ``{run_name}_train.sh`` is written to the working directory from
         ``templates/default_slurm.sh``. Otherwise the dataset at ``data.path`` is loaded,
         the model is trained, the checkpoint is saved to ``paths.path_model_save`` and the
         latents to ``paths.path_latent_output`` (skipped when it is null).
@@ -135,24 +214,17 @@ def _train(args):
     from autoencoder.pipeline import train_autoencoder
     from config import load_config
     from preprocessing import get_batch_adapter, load_autoencoder_dataset
+    if args.sweep:
+        return _sweep(args)
+    if args.set or args.case or args.fixed or args.dry_run:
+        raise SystemExit("error: -s/--set, -c/--case, -f/--fixed and -n/--dry-run require --sweep")
     if args.list_models:
         return _list_models(args)
 
     settings = load_config(args.config)
     ## make the slurm files instead of running the training is requested
     if args.job:
-        data_dict = {
-            "train_config": args.config,
-        }
-        path = os.path.dirname(os.path.abspath(__file__))
-        with open(f"{path}/templates/default_slurm.sh", "r") as f:
-            content = f.readlines()
-        template = "".join(content)
-        name = settings.run_name
-        data_dict["name"] = name
-        print(f'WRITE SLURM FILE: {name}.sh')
-        with open(f"{name}_train.sh", "w") as slurm_out:
-            slurm_out.write(template.format(**data_dict))
+        _write_slurm_file(args.config, settings.run_name)
         return
     ## run the training
     data = settings.data

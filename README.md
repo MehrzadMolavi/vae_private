@@ -132,6 +132,32 @@ accuracy weights each batch by its real token count. This is token accuracy,
 not whole-molecule exact-match accuracy. Validation runs at the normal reporting
 interval and at the final epoch, including for runs shorter than ten epochs.
 
+### Sweep parameters
+
+`c2mci train --sweep` writes one training YAML per parameter combination from a base
+config, instead of training. Keys are dotted YAML paths, so any setting can be swept.
+Each file is named after its run name and gets `paths.path_model_save` /
+`paths.path_latent_output` set to `./models/<name>.pt` / `./latents/<name>.npz`. Every
+config is validated before anything is written. With `--sweep`, at least one `-s` or
+`-c` is required.
+
+```bash
+# every combination (cartesian product) of the -s options
+c2mci train configs/autoencoder.yaml --sweep -s training.kld_alpha=0,1 -s autoencoder.params.size_z=16,64
+
+# only specific combinations (-c, repeatable); -j also writes a slurm script per config
+c2mci train configs/autoencoder.yaml --sweep -j \
+    -c training.kld_alpha=0 \
+    -c training.kld_alpha=1 \
+    -c training.kld_alpha=1,training.kld_warmup_epochs=5,training.kld_cycle_epochs=10
+```
+
+Other sweep options: `-f KEY=V` (applied to every config), `-o DIR` (output directory,
+default `configs`) and `-n` (dry run: validate and list). These flags are rejected
+without `--sweep`. List values keep their brackets, for example
+`-s "autoencoder.params.layers=[256,128],[64]"`. When the run name does not tell two
+variants apart (for example a seed sweep), the differing values are appended to the name.
+
 ## Latent-space analysis
 
 For guided Python walkthroughs without the CLI, see [Bootcamp/README.md](Bootcamp/README.md):
