@@ -50,8 +50,8 @@ c2mci analysis export --model model.pt --data representations.npz --out latents.
 has an EOS token):
 
 ```bash
-c2mci analysis evaluate --model model.pt --data representations.npz              # test split
-c2mci analysis evaluate -m model.pt -d representations.npz -sp valid -o metrics.json
+c2mci analysis evaluate model.pt representations.npz              # test split
+c2mci analysis evaluate model.pt representations.npz -sp valid -o metrics.json
 ```
 
 The representation file must match the checkpoint's vocabulary and sequence length; rows

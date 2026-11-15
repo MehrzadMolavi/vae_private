@@ -207,7 +207,7 @@ Existing checkpoints can produce the richer latent archive without retraining:
 
 ```bash
 c2mci analysis export --model models/<run_name>.pt --data data/nhc_ligand_representations.npz --out latents/analysis_latents.npz
-c2mci analysis evaluate --model models/<run_name>.pt --data data/nhc_ligand_representations.npz   # test-set metrics
+c2mci analysis evaluate models/<run_name>.pt data/nhc_ligand_representations.npz   # test-set metrics
 ```
 
 See [analysis/README.md](analysis/README.md) for the artifact schema, metric
