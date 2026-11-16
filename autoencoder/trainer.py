@@ -214,8 +214,15 @@ class AutoencoderTrainer:
         self.last_metrics = {}
         self.last_train_metrics = {}
         self.last_loss_terms = {}
-        self._set_model_sequence_length(config.size_s)
-        self.optimizer = optimizer or self._build_optimizer()
+        self.optimizer = optimizer
+        if self.optimizer is None:
+            parameter_groups = self.model.optimizer_parameter_groups(
+                lr_enc=self.config.lr_enc,
+                lr_dec=self.config.lr_dec,
+            )
+            self.optimizer = torch.optim.Adam(parameter_groups)
+        if hasattr(self.model, "decoder") and hasattr(self.model.decoder, "size_s"):
+            self.model.decoder.size_s = config.size_s
 
     def fit(self, train_loader, val_loader, test_loader=None) -> AutoencoderTrainingResult:
         """Train the model and return the model plus training history.
@@ -583,36 +590,6 @@ class AutoencoderTrainer:
             "kl_loss": kld,
         }
         return loss
-
-    def _build_optimizer(self) -> torch.optim.Optimizer:
-        """Construct Adam using the model's parameter-group hook.
-
-        Returns
-        -------
-        torch.optim.Adam
-            Adam optimizer using the model-provided parameter groups.
-        """
-        parameter_groups = self.model.optimizer_parameter_groups(
-            lr_enc=self.config.lr_enc,
-            lr_dec=self.config.lr_dec,
-        )
-        return torch.optim.Adam(parameter_groups)
-
-    def _set_model_sequence_length(self, size_s: int) -> None:
-        """Set the sequence length on compatible decoder modules.
-
-        Parameters
-        ----------
-        size_s : int
-            Number of sequence positions decoded per sample.
-
-        Returns
-        -------
-        None
-            Updates decoder.size_s when the model exposes that attribute.
-        """
-        if hasattr(self.model, "decoder") and hasattr(self.model.decoder, "size_s"):
-            self.model.decoder.size_s = size_s
 
     def _should_stop_early(
         self,
