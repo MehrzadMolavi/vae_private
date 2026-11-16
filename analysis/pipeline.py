@@ -199,7 +199,7 @@ def export_latents(model_path, data_path, output, *, device="auto", batch_size=4
     return output
 
 
-def evaluate_model(model_path, data_path, *, split="test", device="auto", batch_size=256, output=None):
+def evaluate_model(model_path, data_path, *, split="test", device="auto", batch_size=256, output=None, worst=None):
     """Score a trained checkpoint's reconstructions on one split of a representation file.
 
     Parameters
@@ -217,7 +217,11 @@ def evaluate_model(model_path, data_path, *, split="test", device="auto", batch_
     batch_size
         Maximum number of representations scored in one forward pass.
     output
-        Optional JSON path where the metrics are saved.
+        Optional JSON path where the metrics (and the ``worst`` list) are saved.
+    worst
+        Optional number ``N`` of structures to list: the ``N`` rows of the split with the
+        highest percentage of wrongly predicted tokens. Their names, SMILES and error counts
+        are printed and added to the JSON under ``"worst"``.
 
     Returns
     -------
@@ -229,10 +233,14 @@ def evaluate_model(model_path, data_path, *, split="test", device="auto", batch_
     Notes
     -----
     Scoring uses the deterministic posterior mean, like the training reports. The model is
-    never trained or modified.
+    never trained or modified. A row's token error follows the training token metric: PAD
+    and the EOS target are not counted, and a position is wrong when its predicted token
+    differs from the target or an EOS was predicted earlier in the sequence. Ties are broken
+    by row order.
     """
     import json
 
+    import numpy as np
     import torch
     from torch.utils.data import DataLoader
 
@@ -242,6 +250,8 @@ def evaluate_model(model_path, data_path, *, split="test", device="auto", batch_
 
     if split not in ("train", "valid", "test", "all"):
         raise ValueError("split must be train, valid, test, or all")
+    if worst is not None and (isinstance(worst, bool) or not isinstance(worst, int) or worst < 1):
+        raise ValueError("worst must be a positive integer")
     model, checkpoint = load_autoencoder_checkpoint(model_path, device=device)
     experiment = checkpoint.get("configs", {}).get("experiment", {})
     settings = experiment.get("data", {})
@@ -274,9 +284,71 @@ def evaluate_model(model_path, data_path, *, split="test", device="auto", batch_
     print(f"Split: {split} | rows: {len(rows)}")
     for name, value in metrics.items():
         print(f"  {name}: {value:.4g}")
+    worst_rows = None
+    if worst is not None:
+        row_ids = {
+            "train": dataset.indices_train, "valid": dataset.indices_valid,
+            "test": dataset.indices_test, "all": np.arange(len(dataset.data)),
+        }[split]
+        worst_rows = _worst_reconstructions(trainer, adapter, config, rows, row_ids, dataset.metadata, batch_size, worst)
+        print(f"\nWorst {len(worst_rows)} structures by wrongly predicted tokens:")
+        for entry in worst_rows:
+            print(
+                f"  {entry['rank']:>3}. row {entry['row_index']} | {entry['token_error_percent']:.1f}% "
+                f"({entry['wrong_tokens']}/{entry['real_tokens']}) | {entry.get('name', '')} | {entry.get('smiles', '')}"
+            )
     if output is not None:
         output = Path(output).expanduser()
         output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_text(json.dumps({"split": split, "model": str(model_path), "data": str(data_path), **metrics}, indent=2), encoding="utf-8")
+        output.write_text(json.dumps({"split": split, "model": str(model_path), "data": str(data_path), **metrics, **({"worst": worst_rows} if worst_rows is not None else {})}, indent=2), encoding="utf-8")
         print(f"Metrics: {output}")
     return metrics
+
+
+def _worst_reconstructions(trainer, adapter, config, rows, row_ids, metadata, batch_size, count):
+    """Rank rows by the percentage of wrongly predicted tokens, highest first.
+
+    Uses the posterior-mean decoding and the training token rule: PAD positions and the EOS
+    target are ignored, and a position is wrong when the prediction differs from the target or
+    an EOS was predicted earlier. Rows without any scored token are skipped.
+    """
+    import numpy as np
+    import torch
+    from torch.utils.data import DataLoader
+
+    model = trainer.model
+    errors, wrong_counts, real_counts = [], [], []
+    with torch.no_grad():
+        for batch in DataLoader(rows, batch_size=batch_size):
+            model_input, target, target_tokens = adapter(batch, config)
+            encoded = model.encode(model_input)
+            logits = model.decode(encoded.embedding, target_tokens=target_tokens)
+            mask = target.ne(0).any(dim=-1)
+            true_idx = target.argmax(dim=-1)
+            pred_idx = logits.argmax(dim=-1)
+            matches = pred_idx == true_idx
+            if config.eos_index is not None:
+                mask &= true_idx != config.eos_index
+                matches &= (pred_idx == config.eos_index).cumsum(dim=1) == 0
+            real = mask.sum(dim=1)
+            wrong = (mask & ~matches).sum(dim=1)
+            errors.append(torch.where(real > 0, 100.0 * wrong / real.clamp(min=1), torch.full_like(real, -1, dtype=torch.float)).cpu())
+            wrong_counts.append(wrong.cpu())
+            real_counts.append(real.cpu())
+    errors = torch.cat(errors).numpy()
+    wrong_counts = torch.cat(wrong_counts).numpy()
+    real_counts = torch.cat(real_counts).numpy()
+    order = np.argsort(-errors, kind="stable")
+    order = order[errors[order] >= 0][:count]
+    result = []
+    for rank, position in enumerate(order, start=1):
+        row = int(np.asarray(row_ids)[position])
+        entry = {
+            "rank": rank, "row_index": row, "token_error_percent": float(errors[position]),
+            "wrong_tokens": int(wrong_counts[position]), "real_tokens": int(real_counts[position]),
+        }
+        for key in ("names", "smiles", "selfies", "molecule_ids"):
+            if key in metadata:
+                entry[key.rstrip("s") if key != "molecule_ids" else "molecule_id"] = str(metadata[key][row])
+        result.append(entry)
+    return result

@@ -105,6 +105,7 @@ def build_parser():
     evaluate.add_argument("data", help="Token-index representation NPZ archive")
     evaluate.add_argument("-sp", "--split", choices=["train", "valid", "test", "all"], default="test")
     evaluate.add_argument("-o", "--out", help="Optional JSON file for the metrics")
+    evaluate.add_argument("-w", "--worst", type=int, metavar="N", help="Also list the N structures with the highest percentage of wrongly predicted tokens")
     evaluate.add_argument("-bs", "--batch-size", type=int, default=256)
     _add_device_argument(evaluate)
     evaluate.set_defaults(handler=_analysis_evaluate)
@@ -373,7 +374,7 @@ def _analysis_evaluate(args):
     ----------
     args : argparse.Namespace
         Parsed arguments with ``model``, ``data``, ``split``, ``out`` (optional JSON path),
-        ``batch_size`` and ``device``.
+        ``worst`` (optional count of lowest-quality structures to list), ``batch_size`` and ``device``.
 
     Returns
     -------
@@ -384,7 +385,7 @@ def _analysis_evaluate(args):
 
     evaluate_model(
         args.model, args.data, split=args.split, device=args.device,
-        batch_size=args.batch_size, output=args.out,
+        batch_size=args.batch_size, output=args.out, worst=args.worst,
     )
 
 

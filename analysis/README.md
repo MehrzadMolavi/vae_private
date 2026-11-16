@@ -52,7 +52,13 @@ has an EOS token):
 ```bash
 c2mci analysis evaluate model.pt representations.npz              # test split
 c2mci analysis evaluate model.pt representations.npz -sp valid -o metrics.json
+c2mci analysis evaluate model.pt representations.npz --worst 20 -o worst.json   # 20 worst structures
 ```
+
+`--worst N` (`-w`) also lists the `N` structures of the split with the highest percentage of wrongly
+predicted tokens (PAD and the EOS target are not counted; a position is also wrong if an EOS was
+predicted earlier). Each entry has its rank, row index in the representation file, name, SMILES,
+SELFIES and wrong/real token counts; with `-o` they are saved under `worst` in the JSON file.
 
 The representation file must match the checkpoint's vocabulary and sequence length; rows
 come from its saved split indices, so use the same file the model was trained on to score
