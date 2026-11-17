@@ -287,7 +287,7 @@ def evaluate_model(model_path, data_path, *, split="test", device="auto", batch_
             "train": dataset.indices_train, "valid": dataset.indices_valid,
             "test": dataset.indices_test, "all": np.arange(len(dataset.data)),
         }[split]
-        worst_rows = _worst_reconstructions(trainer, adapter, config, rows, row_ids, dataset.metadata, batch_size, worst)
+        worst_rows = _worst_reconstructions(trainer, config, rows, row_ids, dataset.metadata, batch_size, worst)
         print(f"\nWorst {len(worst_rows)} structures by wrongly predicted tokens:")
         for entry in worst_rows:
             print(
@@ -302,7 +302,7 @@ def evaluate_model(model_path, data_path, *, split="test", device="auto", batch_
     return metrics
 
 
-def _worst_reconstructions(trainer, adapter, config, rows, row_ids, metadata, batch_size, count):
+def _worst_reconstructions(trainer, config, rows, row_ids, metadata, batch_size, count):
     """Rank rows by the percentage of wrongly predicted tokens, highest first.
 
     Uses the posterior-mean decoding and the training token rule: PAD positions and the EOS
@@ -313,13 +313,12 @@ def _worst_reconstructions(trainer, adapter, config, rows, row_ids, metadata, ba
     import torch
     from torch.utils.data import DataLoader
 
-    model = trainer.model
     errors, wrong_counts, real_counts = [], [], []
     with torch.no_grad():
         for batch in DataLoader(rows, batch_size=batch_size):
-            model_input, target, target_tokens = adapter(batch, config)
-            encoded = model.encode(model_input)
-            logits = model.decode(encoded.embedding, target_tokens=target_tokens)
+            # sample=False: decode from the posterior mean (deterministic), as in the training reports.
+            target, output = trainer._run_model_on_batch(batch, sample=False)
+            logits = output.logits
             mask = target.ne(0).any(dim=-1)
             true_idx = target.argmax(dim=-1)
             pred_idx = logits.argmax(dim=-1)
