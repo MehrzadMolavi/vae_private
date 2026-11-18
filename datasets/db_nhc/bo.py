@@ -14,18 +14,6 @@ def canonical(smi):
     return MolToSmiles(mol) if mol else smi
 
 
-def encode_all_molecules(encoder, data, device=DEVICE):
-    """Return a (N, latent_dim) array of mu vectors for every molecule in data."""
-    encoder.eval()
-    latent_mus = []
-    with torch.no_grad():
-        for i in range(data.size(0)):
-            inp_flat = data[i].unsqueeze(0).flatten(start_dim=1)
-            _, mu, _ = encoder(inp_flat)
-            latent_mus.append(mu.cpu().numpy()[0])
-    return np.array(latent_mus)
-
-
 def build_gp_training_set(nhc_smiles, all_latent_mu, lambda_dict):
     """
     Match SMILES from lambda_dict to nhc_smiles and collect latent vectors.
@@ -86,25 +74,25 @@ def expected_improvement(X_candidates, gp, y_best_neg, xi=XI):
 
 
 def decode_latent_to_selfies(z_vector, decoder, max_seq_len, symbol_to_index, device=DEVICE):
-    """Decode a single latent vector through the VAE decoder to a SELFIES string."""
-    from autoencoder.tokens import decode_tokens
+    """Decode a single latent vector through the VAE decoder to a SELFIES string.
 
+    The decoder scores all ``max_seq_len`` positions in one call, the same way
+    as in training, and the most likely token is kept at each position.
+    """
     idx_to_symbol = {v: k for k, v in symbol_to_index.items()}
     decoder.eval()
     with torch.no_grad():
-        z_t = (
-            torch.tensor(z_vector, dtype=torch.float)
-            .unsqueeze(0)
-            .to(device)
-        )
-        if hasattr(decoder, "max_seq_len"):
-            decoder.max_seq_len = max_seq_len
-        if hasattr(decoder, "size_s"):
-            decoder.size_s = max_seq_len
-        logits = decoder(z_t)
-        tokens = logits[0].argmax(dim=1).tolist()
+        # (latent_dim,) -> (1, latent_dim): a batch of one molecule
+        z_t = torch.as_tensor(np.asarray(z_vector), dtype=torch.float32).reshape(1, -1).to(device)
+        logits = decoder(z_t, max_seq_len)  # (1, max_seq_len, vocab_size)
+        tokens = logits[0].argmax(dim=-1).tolist()
 
-    return decode_tokens(tokens, idx_to_symbol)
+    selfies_str = "".join(
+        idx_to_symbol.get(t, "")
+        for t in tokens
+        if idx_to_symbol.get(t, "") not in ("[nop]", "")
+    )
+    return selfies_str
 
 
 def run_bo(

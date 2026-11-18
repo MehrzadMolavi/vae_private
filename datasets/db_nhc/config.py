@@ -1,11 +1,5 @@
 import torch
 
-# Paths
-FRAGMENT_SDF_DIR = "./fragment_sdf"
-XYZ_DIR = "./xyz/"
-MODEL_SAVE_PATH = "./models/nhc_vae_model.pt"
-NUM_CORES = 16
-
 # Random seed for reproducible data splits, weight init and training.
 # Keep fixed when comparing how hyperparameters affect loss / reconstruction.
 SEED = 42
@@ -44,6 +38,17 @@ RUN_NAME = (
     f"ld{LATENT_DIM}_ep{NUM_EPOCHS}_bs{BATCH_SIZE}"
     f"_kld{KLD_ALPHA}_lr{LR_ENC}"
 )
+# Path
+FRAGMENT_SDF_DIR = "./practice/fragment_sdf"
+XYZ_DIR = "./practice/xyz/"
+MODEL_SAVE_PATH = f"./practice/best_model_{RUN_NAME}.pt"
+LATENT_SAVE_PATH = f"./practice/best_latent_{RUN_NAME}.parquet"
+# Model from the last epoch. Kept in its own file so it never overwrites the best model.
+FINAL_MODEL_SAVE_PATH = f"./practice/final_model_{RUN_NAME}.pt"
+NUM_CORES = 16
+
+# latent space
+N_SAMPLE = None  # optional, number of the latent vectors to sample from the latent space, if None, all latent vectors will be used
 
 
 def run_name_for(latent_dim):
@@ -60,10 +65,10 @@ def run_name_for(latent_dim):
 
 def fig_path_for(kind, latent_dim):
     """Per-dimension figure path, e.g. fig_path_for('pca', 8) ->
-    'analysis/pca/pca_ld8_...png'. `kind` is one of
+    'practice/pca/pca_ld8_...png'. `kind` is one of
     'pca', 'tsne', 'umap', 'training_curve'.
     """
-    return f"analysis/{kind}/{kind}_{run_name_for(latent_dim)}.png"
+    return f"practice/{kind}/{kind}_{run_name_for(latent_dim)}.png"
 
 # TensorBoard log directory (view with: tensorboard --logdir runs)
 TENSORBOARD_LOG_DIR = f"./runs/{RUN_NAME}"
@@ -121,17 +126,17 @@ COLOR_UMAP_BY_CLUSTER = True
 UMAP_N_CLUSTERS = 6
 
 # Saved figure paths (config-named so runs are self-documenting)
-TSNE_SAVE_PATH = f"analysis/tsne/tsne_{RUN_NAME}.png"
-UMAP_SAVE_PATH = f"analysis/umap/umap_{RUN_NAME}.png"
-PCA_SAVE_PATH = f"analysis/pca/pca_{RUN_NAME}.png"
-TANIMOTO_SAVE_PATH = f"analysis/tanimoto/tanimoto_{RUN_NAME}.png"
+TSNE_SAVE_PATH = f"practice/tsne/tsne_{RUN_NAME}.png"
+UMAP_SAVE_PATH = f"practice/umap/umap_{RUN_NAME}.png"
+PCA_SAVE_PATH = f"practice/pca/pca_{RUN_NAME}.png"
+TANIMOTO_SAVE_PATH = f"practice/tanimoto/tanimoto_{RUN_NAME}.png"
 # Combined Tanimoto-decay plot for the latent-dimension sweep (spans several
 # dimensions, so no single ld in the name).
 TANIMOTO_SWEEP_SAVE_PATH = (
-    f"analysis/tanimoto/tanimoto_sweep_ep{NUM_EPOCHS}_bs{BATCH_SIZE}"
+    f"practice/tanimoto/tanimoto_sweep_ep{NUM_EPOCHS}_bs{BATCH_SIZE}"
     f"_kld{KLD_ALPHA}_lr{LR_ENC}.png"
 )
-TRAIN_CURVE_SAVE_PATH = f"analysis/training_curve/training_curve_{RUN_NAME}.png"
+TRAIN_CURVE_SAVE_PATH = f"practice/training_curve/training_curve_{RUN_NAME}.png"
 
 # Device
 DEVICE = (
