@@ -270,6 +270,8 @@ Current training code adds data-derived arguments such as `size_x`,
 `size_output` and `size_s`. Currently supported:
 
 - `mlp_encoder_gru_decoder_vae`
+- `mlp_encoder_pos_gru_decoder_vae`: same as above, plus a learned position vector
+  added to the GRU decoder input at each time step
 
 ## Train From A Representation File
 

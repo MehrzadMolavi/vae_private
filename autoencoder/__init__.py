@@ -14,6 +14,8 @@ _LAZY_EXPORTS = {
     "GRUDecoder": "autoencoder.decoders",
     "GaussianMLPEncoder": "autoencoder.encoders",
     "MLPEncoderGRUDecoderVAE": "autoencoder.models",
+    "MLPEncoderPositionalGRUDecoderVAE": "autoencoder.models",
+    "PositionalGRUDecoder": "autoencoder.decoders",
     "available_autoencoder_models": "autoencoder.models",
     "build_autoencoder_model": "autoencoder.models",
     "AutoencoderDatasetBundle": "autoencoder.pipeline",

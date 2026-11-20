@@ -457,7 +457,7 @@ def load_config(path: str | Path | None = None) -> ExperimentSettings:
     --------
     >>> settings = load_config("configs/autoencoder.yaml")
     >>> settings.autoencoder.model_name
-    'mlp_encoder_gru_decoder_vae'
+    'mlp_encoder_pos_gru_decoder_vae'
 
     Notes
     -----
@@ -498,7 +498,7 @@ def load_config(path: str | Path | None = None) -> ExperimentSettings:
         raise ValueError("Use autoencoder.model and autoencoder.params")
     model_name = model.get("model", "mlp_encoder_gru_decoder_vae")
     params = _mapping(model.get("params", {}), "autoencoder.params")
-    if model_name == "mlp_encoder_gru_decoder_vae":
+    if model_name in ("mlp_encoder_gru_decoder_vae", "mlp_encoder_pos_gru_decoder_vae"):
         params = (
             dict(size_z=16, layers=[256, 128, 64], activation="relu", num_layers=1, hidden_size=128)
             | params

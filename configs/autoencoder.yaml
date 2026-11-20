@@ -27,7 +27,10 @@ runtime:
 
 # ---- Model ------------------------------------------------------------------------------
 autoencoder:
-  model: mlp_encoder_gru_decoder_vae # architecture: MLP encoder, GRU decoder, VAE (default: mlp_encoder_gru_decoder_vae)
+  model: mlp_encoder_pos_gru_decoder_vae # architecture (default: mlp_encoder_gru_decoder_vae)
+                                         # mlp_encoder_gru_decoder_vae: MLP encoder, GRU decoder, VAE
+                                         # mlp_encoder_pos_gru_decoder_vae: the same, plus a learned
+                                         # position vector added to the GRU input at each time step
   params:
     size_z: 16 # latent space dimensions (default: 16)
     layers: [256, 128, 64] # encoder hidden layer widths, in order (default: [256, 128, 64])

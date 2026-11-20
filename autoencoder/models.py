@@ -10,12 +10,13 @@ from typing import Any
 import torch
 
 from autoencoder.base import BaseAutoencoder, BaseDecoder, BaseEncoder, EncoderOutput
-from autoencoder.decoders import GRUDecoder
+from autoencoder.decoders import GRUDecoder, PositionalGRUDecoder
 from autoencoder.encoders import GaussianMLPEncoder
 
 
 __all__ = [
     "MLPEncoderGRUDecoderVAE",
+    "MLPEncoderPositionalGRUDecoderVAE",
     "AUTOENCODER_MODEL_REGISTRY",
     "build_autoencoder_model",
     "available_autoencoder_models",
@@ -31,6 +32,8 @@ class MLPEncoderGRUDecoderVAE(BaseAutoencoder):
     """
 
     architecture_name = "mlp_encoder_gru_decoder_vae"
+    # decoder class built in __init__; subclasses can swap in a different GRU decoder
+    decoder_class: type[GRUDecoder] = GRUDecoder
 
     def __init__(
         self,
@@ -88,7 +91,7 @@ class MLPEncoderGRUDecoderVAE(BaseAutoencoder):
             activation=activation,
             bias=bias,
         )
-        self.decoder: BaseDecoder = GRUDecoder(
+        self.decoder: BaseDecoder = self.decoder_class(
             size_z=size_z,
             hidden_size=hidden_size,
             num_layers=num_layers,
@@ -184,8 +187,26 @@ class MLPEncoderGRUDecoderVAE(BaseAutoencoder):
         ]
 
 
+class MLPEncoderPositionalGRUDecoderVAE(MLPEncoderGRUDecoderVAE):
+    """MLP encoder + GRU decoder VAE whose decoder adds a learned position vector at each
+    time step.
+
+    The constructor, checkpoint config and optimizer groups are the same as in
+    ``MLPEncoderGRUDecoderVAE``; only the decoder is ``PositionalGRUDecoder``.
+    ``size_s`` must be given.
+
+    Notes
+    -----
+    See the constructor and methods for initialization and operation contracts.
+    """
+
+    architecture_name = "mlp_encoder_pos_gru_decoder_vae"
+    decoder_class = PositionalGRUDecoder
+
+
 AUTOENCODER_MODEL_REGISTRY: dict[str, type[BaseAutoencoder]] = {
     MLPEncoderGRUDecoderVAE.architecture_name: MLPEncoderGRUDecoderVAE,
+    MLPEncoderPositionalGRUDecoderVAE.architecture_name: MLPEncoderPositionalGRUDecoderVAE,
 }
 
 
