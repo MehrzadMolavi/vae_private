@@ -128,3 +128,6 @@ latest_Images/
 
 # jupyter notebook for analysis practice
 analysis/*.ipynb
+
+# jupyter notebook for decoder practice (also covered by practice/ above)
+practice/decoders_practice.ipynb
